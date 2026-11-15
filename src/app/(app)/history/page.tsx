@@ -205,13 +205,13 @@ export default function HistoryPage() {
     exerciseMap.get(selectedExerciseId)?.name ?? "Barbell Bench Press";
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[var(--border-default)] pb-4">
+    <div className="space-y-4 sm:space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 border-b border-[var(--border-default)] pb-3 sm:pb-4">
         <div>
-          <h1 className="text-2xl font-extrabold tracking-tight text-[var(--text-primary)]">
+          <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-[var(--text-primary)]">
             Progress & Unified Timeline
           </h1>
-          <p className="text-xs sm:text-sm text-[var(--text-secondary)]">
+          <p className="hidden sm:block text-xs sm:text-sm text-[var(--text-secondary)]">
             Calorie adherence, body weight trend ({weightUnit}), and strength-only PR progression.
           </p>
         </div>
@@ -256,7 +256,7 @@ export default function HistoryPage() {
           <Label htmlFor="history-exercise-select" className="mb-0 text-sm">
             Strength Progression Exercise
           </Label>
-          <p className="text-xs text-[var(--text-secondary)]">
+          <p className="hidden sm:block text-xs text-[var(--text-secondary)]">
             Select any strength exercise to inspect Max Weight and Epley 1RM trends.
           </p>
         </div>
@@ -292,7 +292,7 @@ export default function HistoryPage() {
             <h2 className="text-base font-bold text-[var(--text-primary)]">
               Strength Personal Records (PRs)
             </h2>
-            <p className="text-xs text-[var(--text-secondary)]">
+            <p className="hidden sm:block text-xs text-[var(--text-secondary)]">
               Awarded when a completed strength set exceeds your historical best Epley 1RM.
             </p>
           </div>
@@ -341,7 +341,8 @@ export default function HistoryPage() {
       {/* Unified Daily Timeline */}
       <section aria-label="Unified daily timeline" className="space-y-3">
         <h2 className="text-lg font-bold text-[var(--text-primary)]">
-          Unified Daily Timeline ({profile.timezone})
+          Unified Daily Timeline
+          <span className="hidden sm:inline"> ({profile.timezone})</span>
         </h2>
 
         {timelineDays.length === 0 ? (

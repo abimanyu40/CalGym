@@ -190,34 +190,38 @@ export default function TodayDashboardPage() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-6">
       {/* Page Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[var(--border-default)] pb-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[var(--border-default)] pb-3 sm:pb-4">
         <div>
-          <h1 className="text-2xl font-extrabold tracking-tight text-[var(--text-primary)]">
+          <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-[var(--text-primary)]">
             Today&apos;s Training & Macro Ledger
           </h1>
           <p className="text-xs sm:text-sm text-[var(--text-secondary)]">
-            {formatReadableLocalDate(todayDateStr)} ({todayDateStr} in{" "}
-            {profile.timezone})
+            {formatReadableLocalDate(todayDateStr)}
+            <span className="hidden sm:inline">
+              {" "}
+              ({todayDateStr} in {profile.timezone})
+            </span>
           </p>
         </div>
 
         {/* 4 Primary Quick Actions */}
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
           <Link
             href="/calories"
-            className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-md bg-[var(--accent-primary)] px-3.5 py-2 text-xs font-bold text-white hover:bg-[var(--accent-hover)]"
+            className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-md bg-[var(--accent-primary)] px-3 py-2 text-xs font-bold text-white hover:bg-[var(--accent-hover)]"
           >
-            <Camera className="h-4 w-4" aria-hidden="true" />
-            <span>Snap Meal Photo (AI)</span>
+            <Camera className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span className="sm:hidden">Snap Photo</span>
+            <span className="hidden sm:inline">Snap Meal Photo (AI)</span>
           </Link>
 
           <Link
             href="/calories"
             className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-md border border-[var(--border-strong)] bg-[var(--bg-muted)] px-3 py-2 text-xs font-bold text-[var(--text-primary)] hover:bg-[var(--border-default)]"
           >
-            <Plus className="h-4 w-4" aria-hidden="true" />
+            <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
             <span>Log Food</span>
           </Link>
 
@@ -225,13 +229,14 @@ export default function TodayDashboardPage() {
             href="/gym"
             className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-md border border-[var(--border-strong)] bg-[var(--bg-muted)] px-3 py-2 text-xs font-bold text-[var(--text-primary)] hover:bg-[var(--border-default)]"
           >
-            <Dumbbell className="h-4 w-4" aria-hidden="true" />
+            <Dumbbell className="h-4 w-4 shrink-0" aria-hidden="true" />
             <span>Start Workout</span>
           </Link>
 
           <Button variant="outline" size="sm" onClick={openWeightModal}>
-            <Scale className="h-4 w-4" aria-hidden="true" />
-            <span>Log Body Weight</span>
+            <Scale className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span className="sm:hidden">Log Weight</span>
+            <span className="hidden sm:inline">Log Body Weight</span>
           </Button>
         </div>
       </div>
@@ -271,7 +276,13 @@ export default function TodayDashboardPage() {
               </span>
             </div>
             <p className="mt-1 text-xs text-[var(--text-secondary)]">
-              Consumed today: <strong className="tabular-nums text-[var(--text-primary)]">{consumedKcal} kcal</strong>. Workouts never add calories back to this food target.
+              Consumed today:{" "}
+              <strong className="tabular-nums text-[var(--text-primary)]">
+                {consumedKcal} kcal
+              </strong>
+              <span className="hidden sm:inline">
+                . Workouts never add calories back to this food target.
+              </span>
             </p>
           </div>
 
@@ -309,20 +320,23 @@ export default function TodayDashboardPage() {
         </div>
 
         {/* 3 Macro Progress Bars */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+        <div className="grid grid-cols-3 gap-2 sm:gap-3 pt-1">
           {[
             {
               label: "Protein",
+              shortLabel: "Protein",
               current: consumedProtein,
               target: profile.protein_target_g,
             },
             {
               label: "Carbohydrates",
+              shortLabel: "Carbs",
               current: consumedCarbs,
               target: profile.carbs_target_g,
             },
             {
               label: "Dietary Fat",
+              shortLabel: "Fat",
               current: consumedFat,
               target: profile.fat_target_g,
             },
@@ -334,11 +348,12 @@ export default function TodayDashboardPage() {
             return (
               <div
                 key={macro.label}
-                className="rounded-md border border-[var(--border-default)] bg-[var(--bg-muted)] p-3 space-y-2 tabular-nums"
+                className="rounded-md border border-[var(--border-default)] bg-[var(--bg-muted)] p-2 sm:p-3 space-y-1.5 sm:space-y-2 tabular-nums"
               >
-                <div className="flex items-center justify-between text-xs">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between text-[11px] sm:text-xs gap-0.5">
                   <span className="font-bold text-[var(--text-primary)]">
-                    {macro.label}
+                    <span className="sm:hidden">{macro.shortLabel}</span>
+                    <span className="hidden sm:inline">{macro.label}</span>
                   </span>
                   <span className="text-[var(--text-secondary)]">
                     <strong className="text-[var(--text-primary)]">
@@ -369,7 +384,7 @@ export default function TodayDashboardPage() {
                 <h2 className="text-base font-bold text-[var(--text-primary)]">
                   Today&apos;s Gym & Cardio Output
                 </h2>
-                <p className="text-xs text-[var(--text-secondary)]">
+                <p className="hidden sm:block text-xs text-[var(--text-secondary)]">
                   Filtered by your local day boundaries in {profile.timezone}
                 </p>
               </div>

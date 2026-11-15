@@ -92,12 +92,12 @@ export default function SettingsPage() {
   };
 
   return (
-    <div className="space-y-6">
-      <div className="border-b border-[var(--border-default)] pb-4">
-        <h1 className="text-2xl font-extrabold tracking-tight text-[var(--text-primary)]">
+    <div className="space-y-4 sm:space-y-6">
+      <div className="border-b border-[var(--border-default)] pb-3 sm:pb-4">
+        <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-[var(--text-primary)]">
           Settings & PWA Configuration
         </h1>
-        <p className="text-xs sm:text-sm text-[var(--text-secondary)]">
+        <p className="hidden sm:block text-xs sm:text-sm text-[var(--text-secondary)]">
           Manage your unit system (kg/km vs lbs/mi), fixed daily nutrition targets, rest timer, and theme.
         </p>
       </div>
@@ -132,7 +132,7 @@ export default function SettingsPage() {
             <h2 className="text-base font-bold text-[var(--text-primary)]">
               Units & Display Theme
             </h2>
-            <p className="text-xs text-[var(--text-secondary)] mt-0.5 tabular-nums">
+            <p className="hidden sm:block text-xs text-[var(--text-secondary)] mt-0.5 tabular-nums">
               Canonical storage in full-precision kg/km with 1-decimal display conversion (e.g., 100 lbs = {sample100LbsInKg} kg, 5 mi = {sample5MiInKm} km).
             </p>
           </div>
@@ -191,7 +191,8 @@ export default function SettingsPage() {
 
             <fieldset className="space-y-2">
               <legend className="text-xs font-semibold text-[var(--text-primary)]">
-                Color Theme (WCAG AA Verified)
+                Color Theme
+                <span className="hidden sm:inline"> (WCAG AA Verified)</span>
               </legend>
               <div className="grid grid-cols-3 gap-2">
                 {(
@@ -239,7 +240,7 @@ export default function SettingsPage() {
             <h2 className="text-base font-bold text-[var(--text-primary)]">
               Fixed Daily Calorie & Macro Targets
             </h2>
-            <p className="text-xs text-[var(--text-secondary)]">
+            <p className="hidden sm:block text-xs text-[var(--text-secondary)]">
               Workouts do not add calories back to your daily intake budget.
             </p>
           </div>

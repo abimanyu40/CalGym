@@ -138,7 +138,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       )}
 
       {/* Top Mobile & Tablet Header */}
-      <header className="sticky top-0 z-30 border-b border-[var(--border-default)] bg-[var(--bg-surface)] px-4 py-2.5 flex items-center justify-between">
+      <header className="sticky top-0 z-30 border-b border-[var(--border-default)] bg-[var(--bg-surface)] px-3 sm:px-4 py-2 sm:py-2.5 flex items-center justify-between">
         <div className="flex items-center gap-3">
           <Link
             href="/"
@@ -149,7 +149,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </span>
             <span>CalGym</span>
           </Link>
-          <span className="rounded border border-[var(--border-strong)] bg-[var(--bg-muted)] px-2 py-0.5 text-xs font-mono font-semibold text-[var(--text-secondary)] uppercase tabular-nums">
+          <span className="hidden sm:inline-block rounded border border-[var(--border-strong)] bg-[var(--bg-muted)] px-2 py-0.5 text-xs font-mono font-semibold text-[var(--text-secondary)] uppercase tabular-nums">
             {profile.weight_unit} / {distUnit}
           </span>
         </div>
@@ -294,7 +294,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <main
           id="main-content"
           aria-busy={!isReady}
-          className="flex-1 w-full max-w-5xl mx-auto px-4 pt-5 pb-28 md:pb-10"
+          className="flex-1 w-full max-w-5xl mx-auto px-3 sm:px-4 pt-3.5 sm:pt-5 pb-24 md:pb-10"
         >
           {children}
         </main>

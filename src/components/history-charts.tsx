@@ -58,7 +58,7 @@ export function HistoryCharts({
           <h3 className="text-sm font-bold text-[var(--text-primary)]">
             How did daily calorie intake compare against your fixed {calorieTarget} kcal target?
           </h3>
-          <p className="text-xs text-[var(--text-secondary)]">
+          <p className="hidden sm:block text-xs text-[var(--text-secondary)]">
             Bars show logged daily kcal; dashed line marks your fixed daily intake target.
           </p>
         </div>
@@ -101,7 +101,7 @@ export function HistoryCharts({
             <h3 className="text-sm font-bold text-[var(--text-primary)]">
               How has body weight trended over logged weigh-ins ({weightUnit})?
             </h3>
-            <p className="text-xs text-[var(--text-secondary)]">
+            <p className="hidden sm:block text-xs text-[var(--text-secondary)]">
               1-decimal display converted from canonical kg storage.
             </p>
           </div>
@@ -144,7 +144,7 @@ export function HistoryCharts({
             <h3 className="text-sm font-bold text-[var(--text-primary)]">
               How is estimated 1RM and top set weight progressing for {selectedExerciseName} ({weightUnit})?
             </h3>
-            <p className="text-xs text-[var(--text-secondary)]">
+            <p className="hidden sm:block text-xs text-[var(--text-secondary)]">
               Calculated via Epley formula across completed strength sessions.
             </p>
           </div>

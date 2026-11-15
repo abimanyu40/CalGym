@@ -256,14 +256,14 @@ export default function CaloriesPage() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-6">
       {/* Page Title & Date Switcher */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[var(--border-default)] pb-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 border-b border-[var(--border-default)] pb-3 sm:pb-4">
         <div>
-          <h1 className="text-2xl font-extrabold tracking-tight text-[var(--text-primary)]">
+          <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-[var(--text-primary)]">
             Calorie & Macro Logbook
           </h1>
-          <p className="text-xs sm:text-sm text-[var(--text-secondary)]">
+          <p className="hidden sm:block text-xs sm:text-sm text-[var(--text-secondary)]">
             Fixed daily target: {profile.calorie_target_kcal} kcal ({profile.timezone})
           </p>
         </div>
@@ -424,7 +424,7 @@ export default function CaloriesPage() {
               <h2 className="text-base font-bold text-[var(--text-primary)]">
                 AI Meal Photo Scanner
               </h2>
-              <p className="text-xs text-[var(--text-secondary)]">
+              <p className="hidden sm:block text-xs text-[var(--text-secondary)]">
                 Photos are compressed under 2 MB, analyzed via Vision API, and discarded immediately. You always review before saving.
               </p>
             </div>
@@ -470,7 +470,7 @@ export default function CaloriesPage() {
           <h2 className="text-base font-bold text-[var(--text-primary)]">
             Manual & Quick Actions
           </h2>
-          <p className="text-xs text-[var(--text-secondary)]">
+          <p className="hidden sm:block text-xs text-[var(--text-secondary)]">
             Log known macros directly or repeat yesterday&apos;s meals in one tap.
           </p>
           <div className="flex flex-wrap gap-2.5 pt-1">
@@ -575,6 +575,7 @@ export default function CaloriesPage() {
                                 {item.name}
                               </span>
                               <StatusTag
+                                className="hidden sm:inline-flex"
                                 tone={
                                   item.source === "ai_photo"
                                     ? "accent"
@@ -620,7 +621,7 @@ export default function CaloriesPage() {
             <h2 className="text-base font-bold text-[var(--text-primary)]">
               Saved Foods Library
             </h2>
-            <p className="text-xs text-[var(--text-secondary)]">
+            <p className="hidden sm:block text-xs text-[var(--text-secondary)]">
               Store go-to meals and staples for 1-tap logging.
             </p>
           </div>

@@ -670,14 +670,14 @@ export default function GymPage() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-6">
       {/* Header & Section Tabs */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[var(--border-default)] pb-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 border-b border-[var(--border-default)] pb-3 sm:pb-4">
         <div>
-          <h1 className="text-2xl font-extrabold tracking-tight text-[var(--text-primary)]">
+          <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-[var(--text-primary)]">
             Gym & Workout Logbook
           </h1>
-          <p className="text-xs sm:text-sm text-[var(--text-secondary)]">
+          <p className="hidden sm:block text-xs sm:text-sm text-[var(--text-secondary)]">
             Full-precision {weightUnit}/{distUnit} storage with Epley 1RM and strength PR tracking.
           </p>
         </div>
@@ -1033,6 +1033,7 @@ export default function GymPage() {
                           </h2>
                           <StatusTag
                             tone={isCardio ? "warning" : "accent"}
+                            className="hidden sm:inline-flex"
                           >
                             {ex.muscle_group} ({ex.tracking_type})
                           </StatusTag>
@@ -1042,7 +1043,11 @@ export default function GymPage() {
                           {lastSession ? (
                             isCardio ? (
                               <>
-                                Last session ({lastSession.session_name}):{" "}
+                                Last session
+                                <span className="hidden sm:inline">
+                                  {" "}({lastSession.session_name})
+                                </span>
+                                :{" "}
                                 {lastSession.duration_min ?? 0} min,{" "}
                                 {formatDisplayNumber(
                                   formatDistanceValue(
@@ -1054,7 +1059,11 @@ export default function GymPage() {
                               </>
                             ) : (
                               <>
-                                Last session ({lastSession.session_name}):{" "}
+                                Last session
+                                <span className="hidden sm:inline">
+                                  {" "}({lastSession.session_name})
+                                </span>
+                                :{" "}
                                 {formatDisplayNumber(
                                   formatWeightValue(
                                     lastSession.weight_kg ?? 0,
@@ -1351,7 +1360,7 @@ export default function GymPage() {
               <h2 className="text-lg font-bold text-[var(--text-primary)]">
                 Reusable Workout Templates
               </h2>
-              <p className="text-xs text-[var(--text-secondary)]">
+              <p className="hidden sm:block text-xs text-[var(--text-secondary)]">
                 Launch a routine into the live logger or build your own split.
               </p>
             </div>
@@ -1434,7 +1443,7 @@ export default function GymPage() {
                 <h2 className="text-base font-bold text-[var(--text-primary)]">
                   Exercise Library ({filteredCatalog.length} shown)
                 </h2>
-                <p className="text-xs text-[var(--text-secondary)]">
+                <p className="hidden sm:block text-xs text-[var(--text-secondary)]">
                   Pre-seeded strength & cardio movements plus your custom exercises.
                 </p>
               </div>

@@ -203,7 +203,7 @@ export function Card({
   return (
     <div
       className={cn(
-        "rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] p-4 sm:p-5",
+        "rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] p-3.5 sm:p-5",
         className
       )}
       {...props}
@@ -297,7 +297,7 @@ export function ModalDialog({
               {title}
             </h2>
             {description && (
-              <p className="mt-1 text-xs sm:text-sm text-[var(--text-secondary)]">
+              <p className="hidden sm:block mt-1 text-xs sm:text-sm text-[var(--text-secondary)]">
                 {description}
               </p>
             )}

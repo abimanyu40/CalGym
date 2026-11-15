@@ -1,6 +1,6 @@
 # CalGym Version History
 
-Current Version: `1.1.1`
+Current Version: `1.1.2`
 
 ## Versioning Format (`A.B.C`)
 
@@ -12,6 +12,12 @@ Every commit pushed to GitHub must update `Current Version` below, sync `"versio
 
 ## Changelog
 
-- `1.1.1` (2026-11-15) - Pending commit - Commits: "Support NEXT_PUBLIC_SITE_URL and forwarded host in auth email redirect and callback"
-- `1.1.0` (2026-11-15) - Commits `f542b01` (`"Audit"`), `51510e4` (`"Audit_two"`) - "Harden auth/AI routes, fix 18 audit issues across sync, templates, rest bounds, forms, add unit tests, and sync version metadata"
-- `1.0.0` (2026-11-15) - Commit `909e9cf` - Commits: "Initial commit"
+- `1.1.2` (2026-11-15)
+  - `(Pending commit)` - Simplify mobile UI across App Shell, Today, Calories, Gym, History, and Settings while preserving rich desktop views
+- `1.1.1` (2026-11-15)
+  - `cb25495` - Support NEXT_PUBLIC_SITE_URL and forwarded host in auth email redirect and callback
+- `1.1.0` (2026-11-15)
+  - `f542b01` - Harden auth/AI routes and fix 18 audit issues across sync, templates, rest bounds, and forms
+  - `51510e4` - Add unit tests and sync version metadata
+- `1.0.0` (2026-11-15)
+  - `909e9cf` - Initial commit
