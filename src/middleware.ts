@@ -32,6 +32,8 @@ export async function middleware(request: NextRequest) {
   const isPublicAuthPage = PUBLIC_PATHS.some(
     (p) => pathname === p || pathname.startsWith(`${p}/`)
   );
+  const isAuthCallback =
+    pathname === "/auth/callback" || pathname.startsWith("/auth/callback/");
   const isVerifyEmailPage = pathname === "/verify-email";
 
   // Demo cookie mode is strictly restricted to environments without Supabase configured.
@@ -116,7 +118,7 @@ export async function middleware(request: NextRequest) {
     return NextResponse.redirect(verifyUrl);
   }
 
-  if (isPublicAuthPage || isVerifyEmailPage) {
+  if (!isAuthCallback && (isPublicAuthPage || isVerifyEmailPage)) {
     const homeUrl = request.nextUrl.clone();
     homeUrl.pathname = "/";
     return NextResponse.redirect(homeUrl);

@@ -1,8 +1,8 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import {
   LayoutDashboard,
   Utensils,
@@ -42,6 +42,7 @@ const NAV_ITEMS: NavItem[] = [
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+  const router = useRouter();
   const {
     profile,
     updateProfile,
@@ -77,6 +78,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const onGymRoute = pathname === "/gym" || pathname.startsWith("/gym/");
   const showWorkoutOverlay =
     workoutActive && !onGymRoute && dismissedOnPath !== pathname;
+
+  useEffect(() => {
+    if (typeof navigator === "undefined" || !navigator.serviceWorker) return;
+    const onMessage = (event: MessageEvent) => {
+      if (event.data?.type === "WORKOUT_NOTIFICATION_CLICKED") {
+        router.push("/gym");
+      }
+    };
+    navigator.serviceWorker.addEventListener("message", onMessage);
+    return () => {
+      navigator.serviceWorker.removeEventListener("message", onMessage);
+    };
+  }, [router]);
 
   const distUnit = getPairedDistanceUnit(profile.weight_unit);
 
@@ -167,7 +181,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       )}
 
       {/* Top Mobile & Tablet Header */}
-      <header className="sticky top-0 z-30 border-b border-[var(--border-default)] bg-[var(--bg-surface)] px-3 sm:px-4 py-2 sm:py-2.5 flex items-center justify-between">
+      <header className="sticky top-0 z-30 border-b border-[var(--border-default)] bg-[var(--bg-surface)]/95 backdrop-blur-md px-3 sm:px-4 py-2 sm:py-2.5 flex items-center justify-between">
         <div className="flex items-center gap-3">
           <Link
             href="/"
@@ -371,7 +385,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       {showWorkoutOverlay && (
         <aside
           aria-label="Active workout in progress"
-          className="fixed bottom-[68px] inset-x-3 md:inset-x-auto md:bottom-5 md:right-5 md:w-[380px] z-40 rounded-lg border border-[var(--accent-primary)] bg-[var(--bg-surface)] p-3 shadow-[var(--shadow-overlay)] animate-sheet-up"
+          className="fixed bottom-[68px] inset-x-3 md:inset-x-auto md:bottom-5 md:right-5 md:w-[390px] z-40 rounded-xl border border-[var(--accent-primary)] bg-[var(--bg-surface)]/95 backdrop-blur-md p-3 shadow-[var(--shadow-overlay)] animate-sheet-up"
         >
           <div className="flex items-center justify-between gap-2">
             <Link
@@ -457,7 +471,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       {/* Mobile Bottom Navigation Bar (< 768px) with >= 44x44px tap targets and non-color-only active marker */}
       <nav
         aria-label="Mobile bottom navigation"
-        className="md:hidden fixed bottom-0 inset-x-0 z-40 border-t border-[var(--border-strong)] bg-[var(--bg-surface)] px-2 py-1"
+        className="md:hidden fixed bottom-0 inset-x-0 z-40 border-t border-[var(--border-strong)] bg-[var(--bg-surface)]/95 backdrop-blur-md px-2 py-1"
       >
         <ul className="grid grid-cols-5 gap-1">
           {NAV_ITEMS.map((item) => {

@@ -38,28 +38,12 @@ export function formatWeightValue(weightKg: number, unit: WeightUnit): number {
   return roundToOneDecimal(raw);
 }
 
-export function formatWeightWithUnit(
-  weightKg: number,
-  unit: WeightUnit
-): string {
-  const val = formatWeightValue(weightKg, unit);
-  return `${formatDisplayNumber(val)} ${unit}`;
-}
-
 export function formatDistanceValue(
   distanceKm: number,
   unit: DistanceUnit
 ): number {
   const raw = unit === "mi" ? kmToMi(distanceKm) : distanceKm;
   return roundToOneDecimal(raw);
-}
-
-export function formatDistanceWithUnit(
-  distanceKm: number,
-  unit: DistanceUnit
-): string {
-  const val = formatDistanceValue(distanceKm, unit);
-  return `${formatDisplayNumber(val)} ${unit}`;
 }
 
 // Keep original full-precision weight_kg if the user did not edit the displayed value.

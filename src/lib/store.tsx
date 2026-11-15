@@ -6,6 +6,7 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import {
@@ -19,8 +20,12 @@ import {
   DEFAULT_TIMEZONE,
   getLocalDateString,
   getSafeTimeZone,
+  isValidTimeZone,
 } from "@/lib/dates";
-import { evaluateStrengthPRs } from "@/lib/fitness";
+import {
+  compareSessionsNewestFirst,
+  evaluateStrengthPRs,
+} from "@/lib/fitness";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 
@@ -152,7 +157,9 @@ interface CalGymContextValue {
     equipment: string;
     tracking_type: TrackingType;
   }) => Promise<ExerciseItem>;
-  deleteCustomExercise: (id: string) => Promise<void>;
+  deleteCustomExercise: (
+    id: string
+  ) => Promise<{ ok: boolean; error?: string }>;
   createTemplate: (input: {
     name: string;
     exercises: Array<{
@@ -186,7 +193,7 @@ interface CalGymContextValue {
   addBodyMetric: (input: {
     log_date: string;
     weight_kg: number;
-    body_fat_pct: number | null;
+    body_fat_pct?: number | null;
   }) => Promise<void>;
   deleteBodyMetric: (id: string) => Promise<void>;
   signOutUser: () => Promise<void>;
@@ -204,6 +211,23 @@ const UUID_REGEX =
 
 export function isValidUuid(value: string | null | undefined): value is string {
   return typeof value === "string" && UUID_REGEX.test(value);
+}
+
+function shouldKeepLocalOnError(
+  error: { code?: string; message?: string } | null
+): boolean {
+  if (!error) return true;
+  if (typeof navigator !== "undefined" && !navigator.onLine) return true;
+  const code = error.code ?? "";
+  const msg = (error.message ?? "").toLowerCase();
+  return (
+    code === "42501" ||
+    code === "PGRST205" ||
+    msg.includes("permission denied") ||
+    msg.includes("schema cache") ||
+    msg.includes("failed to fetch") ||
+    msg.includes("network")
+  );
 }
 
 const STARTER_TEMPLATE_IDS = new Set([
@@ -363,6 +387,21 @@ export function CalGymProvider({ children }: { children: React.ReactNode }) {
   );
   const [bodyMetrics, setBodyMetrics] = useState<BodyMetricEntry[]>([]);
 
+  const profileRef = useRef(profile);
+  profileRef.current = profile;
+  const customExercisesRef = useRef(customExercises);
+  customExercisesRef.current = customExercises;
+  const foodLogsRef = useRef(foodLogs);
+  foodLogsRef.current = foodLogs;
+  const savedFoodsRef = useRef(savedFoods);
+  savedFoodsRef.current = savedFoods;
+  const templatesRef = useRef(templates);
+  templatesRef.current = templates;
+  const workoutSessionsRef = useRef(workoutSessions);
+  workoutSessionsRef.current = workoutSessions;
+  const bodyMetricsRef = useRef(bodyMetrics);
+  bodyMetricsRef.current = bodyMetrics;
+
   const dismissDbSyncWarning = useCallback(() => {
     setDbSyncWarning(null);
   }, []);
@@ -447,22 +486,21 @@ export function CalGymProvider({ children }: { children: React.ReactNode }) {
   // Initial state hydration from Supabase or localStorage, plus live auth state listener
   useEffect(() => {
     let active = true;
+    let requestSeq = 0;
+    let inFlightUserId: string | null = null;
+    let loadedUserId: string | null = null;
 
     function hydrateFromLocalCache(storageKey: string, fallbackUser?: { id: string; email?: string }) {
       try {
         const raw = window.localStorage.getItem(storageKey);
-        const explicitTz =
-          typeof window !== "undefined"
-            ? window.localStorage.getItem("calgym_explicit_tz")
-            : null;
         if (raw) {
           const parsed = JSON.parse(raw);
           if (parsed.profile) {
             const rawTz = parsed.profile.timezone;
             const resolvedTz =
-              rawTz === "UTC" && explicitTz !== "UTC"
-                ? DEFAULT_TIMEZONE
-                : getSafeTimeZone(rawTz || DEFAULT_TIMEZONE);
+              rawTz && isValidTimeZone(rawTz)
+                ? rawTz
+                : getSafeTimeZone(DEFAULT_TIMEZONE);
             setProfile({
               ...createDefaultProfile(),
               ...parsed.profile,
@@ -532,6 +570,14 @@ export function CalGymProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
+      if (
+        authUser?.id &&
+        (inFlightUserId === authUser.id || loadedUserId === authUser.id)
+      ) {
+        return;
+      }
+
+      const seq = ++requestSeq;
       try {
         const supabase = createSupabaseBrowserClient();
         let user = authUser;
@@ -540,11 +586,16 @@ export function CalGymProvider({ children }: { children: React.ReactNode }) {
           user = data.user;
         }
 
+        if (!active || seq !== requestSeq) return;
+
         if (!user) {
+          inFlightUserId = null;
+          loadedUserId = null;
           if (active) setIsReady(true);
           return;
         }
 
+        inFlightUserId = user.id;
         const userStorageKey = getStorageKeyForUser(user.id);
         // Hydrate immediately from per-user local cache so offline or 42501 states keep user data
         hydrateFromLocalCache(userStorageKey, {
@@ -594,9 +645,10 @@ export function CalGymProvider({ children }: { children: React.ReactNode }) {
             .limit(365),
         ]);
 
-        if (!active) return;
+        if (!active || seq !== requestSeq) return;
 
         if (profileRes.error) {
+          inFlightUserId = null;
           recordSupabaseError(profileRes.error, "Database sync warning");
           return;
         }
@@ -616,15 +668,11 @@ export function CalGymProvider({ children }: { children: React.ReactNode }) {
         }
 
         if (profileRes.data) {
-          const explicitTz =
-            typeof window !== "undefined"
-              ? window.localStorage.getItem("calgym_explicit_tz")
-              : null;
           const dbTz = profileRes.data.timezone;
           const resolvedTz =
-            (!dbTz || (dbTz === "UTC" && explicitTz !== "UTC"))
-              ? DEFAULT_TIMEZONE
-              : getSafeTimeZone(dbTz);
+            dbTz && isValidTimeZone(dbTz)
+              ? dbTz
+              : getSafeTimeZone(DEFAULT_TIMEZONE);
 
           setProfile({
             id: user.id,
@@ -683,7 +731,7 @@ export function CalGymProvider({ children }: { children: React.ReactNode }) {
             })) as SavedFoodEntry[]
           );
         }
-        if (tplRes.data && tplRes.data.length > 0) {
+        if (tplRes.data) {
           const tplExByTemplate = new Map<string, WorkoutTemplateItem["exercises"]>();
           for (const te of tplExRes.data ?? []) {
             const list = tplExByTemplate.get(te.template_id) ?? [];
@@ -740,7 +788,7 @@ export function CalGymProvider({ children }: { children: React.ReactNode }) {
               setsBySession.set(st.session_id, bucket);
             }
           }
-          if (!active) return;
+          if (!active || seq !== requestSeq) return;
 
           const assembled = cleanSessionRows.map((s) => ({
             id: s.id,
@@ -772,8 +820,10 @@ export function CalGymProvider({ children }: { children: React.ReactNode }) {
           ).sort((a, b) => a.log_date.localeCompare(b.log_date));
           setBodyMetrics(sortedMetrics);
         }
+        loadedUserId = user.id;
       } finally {
-        if (active) setIsReady(true);
+        inFlightUserId = null;
+        if (active && seq === requestSeq) setIsReady(true);
       }
     }
 
@@ -788,6 +838,9 @@ export function CalGymProvider({ children }: { children: React.ReactNode }) {
         if (event === "SIGNED_IN" && session?.user) {
           loadForUser(session.user);
         } else if (event === "SIGNED_OUT") {
+          requestSeq += 1;
+          inFlightUserId = null;
+          loadedUserId = null;
           setProfile(createDefaultProfile());
           setCustomExercises([]);
           setFoodLogs([]);
@@ -840,17 +893,33 @@ export function CalGymProvider({ children }: { children: React.ReactNode }) {
     bodyMetrics,
   ]);
 
-  const todayDateStr = useMemo(
-    () => getLocalDateString(new Date(), profile.timezone),
-    [profile.timezone]
+  const [todayDateStr, setTodayDateStr] = useState(() =>
+    getLocalDateString(new Date(), DEFAULT_TIMEZONE)
   );
+
+  useEffect(() => {
+    const syncToday = () => {
+      const next = getLocalDateString(new Date(), profile.timezone);
+      setTodayDateStr((prev) => (prev === next ? prev : next));
+    };
+    syncToday();
+    const intervalId = window.setInterval(syncToday, 30_000);
+    document.addEventListener("visibilitychange", syncToday);
+    window.addEventListener("focus", syncToday);
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener("visibilitychange", syncToday);
+      window.removeEventListener("focus", syncToday);
+    };
+  }, [profile.timezone]);
 
   const resolveAuthenticatedUserId = useCallback(async (): Promise<{
     id: string;
     email: string;
   }> => {
-    if (isValidUuid(profile.id)) {
-      return { id: profile.id, email: profile.email };
+    const current = profileRef.current;
+    if (isValidUuid(current.id)) {
+      return { id: current.id, email: current.email };
     }
     if (supabaseConfigured) {
       const supabase = createSupabaseBrowserClient();
@@ -858,53 +927,58 @@ export function CalGymProvider({ children }: { children: React.ReactNode }) {
         data: { user },
       } = await supabase.auth.getUser();
       if (user) {
-        setProfile((prev) => ({
-          ...prev,
-          id: user.id,
-          email: user.email || prev.email,
-        }));
+        setProfile((prev) => {
+          const next = {
+            ...prev,
+            id: user.id,
+            email: user.email || prev.email,
+          };
+          profileRef.current = next;
+          return next;
+        });
         return { id: user.id, email: user.email ?? "" };
       }
     }
-    return { id: profile.id, email: profile.email };
-  }, [profile.id, profile.email, supabaseConfigured]);
+    return { id: current.id, email: current.email };
+  }, [supabaseConfigured]);
 
   const updateProfile = useCallback(
     async (patch: Partial<UserProfile>) => {
-      if (patch.timezone && typeof window !== "undefined") {
-        window.localStorage.setItem("calgym_explicit_tz", patch.timezone);
-      }
-      const nextProfile = { ...profile, ...patch };
+      const prevProfile = profileRef.current;
+      const nextProfile = { ...prevProfile, ...patch };
+      profileRef.current = nextProfile;
       setProfile(nextProfile);
       if (supabaseConfigured) {
         const { id: userId, email } = await resolveAuthenticatedUserId();
         if (!isValidUuid(userId)) return;
+        const latest = profileRef.current;
         const supabase = createSupabaseBrowserClient();
         const { error } = await supabase.from("profiles").upsert(
           {
             id: userId,
-            email: email || nextProfile.email,
-            weight_unit: nextProfile.weight_unit,
-            timezone: nextProfile.timezone,
-            calorie_target_kcal: nextProfile.calorie_target_kcal,
-            protein_target_g: nextProfile.protein_target_g,
-            carbs_target_g: nextProfile.carbs_target_g,
-            fat_target_g: nextProfile.fat_target_g,
-            default_rest_sec: nextProfile.default_rest_sec,
-            theme: nextProfile.theme,
-            onboarding_completed: nextProfile.onboarding_completed,
+            email: email || latest.email,
+            weight_unit: latest.weight_unit,
+            timezone: latest.timezone,
+            calorie_target_kcal: latest.calorie_target_kcal,
+            protein_target_g: latest.protein_target_g,
+            carbs_target_g: latest.carbs_target_g,
+            fat_target_g: latest.fat_target_g,
+            default_rest_sec: latest.default_rest_sec,
+            theme: latest.theme,
+            onboarding_completed: latest.onboarding_completed,
           },
           { onConflict: "id" }
         );
-        recordSupabaseError(error, "Failed to sync profile");
+        if (error) {
+          recordSupabaseError(error, "Failed to sync profile");
+          if (!shouldKeepLocalOnError(error) && profileRef.current === nextProfile) {
+            profileRef.current = prevProfile;
+            setProfile(prevProfile);
+          }
+        }
       }
     },
-    [
-      profile,
-      supabaseConfigured,
-      resolveAuthenticatedUserId,
-      recordSupabaseError,
-    ]
+    [supabaseConfigured, resolveAuthenticatedUserId, recordSupabaseError]
   );
 
   const addFoodLog = useCallback(
@@ -916,11 +990,17 @@ export function CalGymProvider({ children }: { children: React.ReactNode }) {
         user_id: userId,
         created_at: new Date().toISOString(),
       };
+      const prevLogs = foodLogsRef.current;
       setFoodLogs((prev) => [...prev, newEntry]);
       if (supabaseConfigured && isValidUuid(userId)) {
         const supabase = createSupabaseBrowserClient();
         const { error } = await supabase.from("food_logs").insert(newEntry);
-        recordSupabaseError(error, "Failed to sync food log");
+        if (error) {
+          recordSupabaseError(error, "Failed to sync food log");
+          if (!shouldKeepLocalOnError(error)) {
+            setFoodLogs(prevLogs);
+          }
+        }
       }
     },
     [supabaseConfigured, resolveAuthenticatedUserId, recordSupabaseError]
@@ -938,11 +1018,17 @@ export function CalGymProvider({ children }: { children: React.ReactNode }) {
         user_id: userId,
         created_at: now,
       }));
+      const prevLogs = foodLogsRef.current;
       setFoodLogs((prev) => [...prev, ...created]);
       if (supabaseConfigured && created.length > 0 && isValidUuid(userId)) {
         const supabase = createSupabaseBrowserClient();
         const { error } = await supabase.from("food_logs").insert(created);
-        recordSupabaseError(error, "Failed to sync food logs");
+        if (error) {
+          recordSupabaseError(error, "Failed to sync food logs");
+          if (!shouldKeepLocalOnError(error)) {
+            setFoodLogs(prevLogs);
+          }
+        }
       }
     },
     [supabaseConfigured, resolveAuthenticatedUserId, recordSupabaseError]
@@ -950,11 +1036,17 @@ export function CalGymProvider({ children }: { children: React.ReactNode }) {
 
   const deleteFoodLog = useCallback(
     async (id: string) => {
+      const prevLogs = foodLogsRef.current;
       setFoodLogs((prev) => prev.filter((item) => item.id !== id));
       if (supabaseConfigured && isValidUuid(id)) {
         const supabase = createSupabaseBrowserClient();
         const { error } = await supabase.from("food_logs").delete().eq("id", id);
-        recordSupabaseError(error, "Failed to delete food log");
+        if (error) {
+          recordSupabaseError(error, "Failed to delete food log");
+          if (!shouldKeepLocalOnError(error)) {
+            setFoodLogs(prevLogs);
+          }
+        }
       }
     },
     [supabaseConfigured, recordSupabaseError]
@@ -992,11 +1084,17 @@ export function CalGymProvider({ children }: { children: React.ReactNode }) {
         user_id: userId,
         created_at: new Date().toISOString(),
       };
+      const prevSaved = savedFoodsRef.current;
       setSavedFoods((prev) => [created, ...prev]);
       if (supabaseConfigured && isValidUuid(userId)) {
         const supabase = createSupabaseBrowserClient();
         const { error } = await supabase.from("saved_foods").insert(created);
-        recordSupabaseError(error, "Failed to sync saved food");
+        if (error) {
+          recordSupabaseError(error, "Failed to sync saved food");
+          if (!shouldKeepLocalOnError(error)) {
+            setSavedFoods(prevSaved);
+          }
+        }
       }
     },
     [supabaseConfigured, resolveAuthenticatedUserId, recordSupabaseError]
@@ -1004,11 +1102,17 @@ export function CalGymProvider({ children }: { children: React.ReactNode }) {
 
   const deleteSavedFood = useCallback(
     async (id: string) => {
+      const prevSaved = savedFoodsRef.current;
       setSavedFoods((prev) => prev.filter((f) => f.id !== id));
       if (supabaseConfigured && isValidUuid(id)) {
         const supabase = createSupabaseBrowserClient();
         const { error } = await supabase.from("saved_foods").delete().eq("id", id);
-        recordSupabaseError(error, "Failed to delete saved food");
+        if (error) {
+          recordSupabaseError(error, "Failed to delete saved food");
+          if (!shouldKeepLocalOnError(error)) {
+            setSavedFoods(prevSaved);
+          }
+        }
       }
     },
     [supabaseConfigured, recordSupabaseError]
@@ -1032,11 +1136,17 @@ export function CalGymProvider({ children }: { children: React.ReactNode }) {
         image_url: null,
         is_custom: true,
       };
+      const prevCustom = customExercisesRef.current;
       setCustomExercises((prev) => [...prev, created]);
       if (supabaseConfigured && isValidUuid(userId)) {
         const supabase = createSupabaseBrowserClient();
         const { error } = await supabase.from("exercises").insert(created);
-        recordSupabaseError(error, "Failed to sync custom exercise");
+        if (error) {
+          recordSupabaseError(error, "Failed to sync custom exercise");
+          if (!shouldKeepLocalOnError(error)) {
+            setCustomExercises(prevCustom);
+          }
+        }
       }
       return created;
     },
@@ -1044,7 +1154,22 @@ export function CalGymProvider({ children }: { children: React.ReactNode }) {
   );
 
   const deleteCustomExercise = useCallback(
-    async (id: string) => {
+    async (id: string): Promise<{ ok: boolean; error?: string }> => {
+      const usedInSessions = workoutSessionsRef.current.some((sess) =>
+        sess.sets.some((st) => st.exercise_id === id)
+      );
+      const usedInTemplates = templatesRef.current.some((tpl) =>
+        tpl.exercises.some((te) => te.exercise_id === id)
+      );
+      if (usedInSessions || usedInTemplates) {
+        return {
+          ok: false,
+          error:
+            "Cannot delete this custom exercise because existing workouts or routine templates still use it.",
+        };
+      }
+
+      const prevCustom = customExercisesRef.current;
       setCustomExercises((prev) => prev.filter((ex) => ex.id !== id));
       if (supabaseConfigured && isValidUuid(id)) {
         const supabase = createSupabaseBrowserClient();
@@ -1053,8 +1178,21 @@ export function CalGymProvider({ children }: { children: React.ReactNode }) {
           .delete()
           .eq("id", id)
           .eq("is_custom", true);
-        recordSupabaseError(error, "Failed to delete custom exercise");
+        if (error) {
+          recordSupabaseError(error, "Failed to delete custom exercise");
+          if (!shouldKeepLocalOnError(error)) {
+            setCustomExercises(prevCustom);
+            return {
+              ok: false,
+              error:
+                error.code === "23503"
+                  ? "Cannot delete this custom exercise because logged workout sets reference it."
+                  : error.message || "Failed to delete custom exercise.",
+            };
+          }
+        }
       }
+      return { ok: true };
     },
     [supabaseConfigured, recordSupabaseError]
   );
@@ -1087,6 +1225,7 @@ export function CalGymProvider({ children }: { children: React.ReactNode }) {
         })),
       };
 
+      const prevTemplates = templatesRef.current;
       setTemplates((prev) => [...prev, created]);
 
       if (supabaseConfigured && isValidUuid(userId)) {
@@ -1097,8 +1236,14 @@ export function CalGymProvider({ children }: { children: React.ReactNode }) {
           name: created.name,
           created_at: created.created_at,
         });
-        recordSupabaseError(tplErr, "Failed to sync workout template");
-        if (created.exercises.length > 0 && !tplErr) {
+        if (tplErr) {
+          recordSupabaseError(tplErr, "Failed to sync workout template");
+          if (!shouldKeepLocalOnError(tplErr)) {
+            setTemplates(prevTemplates);
+          }
+          return;
+        }
+        if (created.exercises.length > 0) {
           const { error: tplExErr } = await supabase
             .from("workout_template_exercises")
             .insert(
@@ -1113,7 +1258,13 @@ export function CalGymProvider({ children }: { children: React.ReactNode }) {
                 rest_sec: e.rest_sec,
               }))
             );
-          recordSupabaseError(tplExErr, "Failed to sync template exercises");
+          if (tplExErr) {
+            recordSupabaseError(tplExErr, "Failed to sync template exercises");
+            if (!shouldKeepLocalOnError(tplExErr)) {
+              setTemplates(prevTemplates);
+              void supabase.from("workout_templates").delete().eq("id", created.id);
+            }
+          }
         }
       }
     },
@@ -1122,6 +1273,7 @@ export function CalGymProvider({ children }: { children: React.ReactNode }) {
 
   const deleteTemplate = useCallback(
     async (id: string) => {
+      const prevTemplates = templatesRef.current;
       setTemplates((prev) => prev.filter((t) => t.id !== id));
       if (
         supabaseConfigured &&
@@ -1133,7 +1285,12 @@ export function CalGymProvider({ children }: { children: React.ReactNode }) {
           .from("workout_templates")
           .delete()
           .eq("id", id);
-        recordSupabaseError(error, "Failed to delete workout template");
+        if (error) {
+          recordSupabaseError(error, "Failed to delete workout template");
+          if (!shouldKeepLocalOnError(error)) {
+            setTemplates(prevTemplates);
+          }
+        }
       }
     },
     [supabaseConfigured, recordSupabaseError]
@@ -1193,10 +1350,11 @@ export function CalGymProvider({ children }: { children: React.ReactNode }) {
         })),
       };
 
-      const previousSession = workoutSessions.find((s) => s.id === sessionId);
-      const withoutCurrent = workoutSessions.filter((s) => s.id !== sessionId);
-      const sortedSessions = [rawSession, ...withoutCurrent].sort((a, b) =>
-        b.started_at.localeCompare(a.started_at)
+      const prevSessions = workoutSessionsRef.current;
+      const previousSession = prevSessions.find((s) => s.id === sessionId);
+      const withoutCurrent = prevSessions.filter((s) => s.id !== sessionId);
+      const sortedSessions = [rawSession, ...withoutCurrent].sort(
+        compareSessionsNewestFirst
       );
       const recomputed = recomputeAllSessionPRs(sortedSessions, exercises);
       const savedResult =
@@ -1215,14 +1373,26 @@ export function CalGymProvider({ children }: { children: React.ReactNode }) {
           ended_at: savedResult.ended_at,
           notes: savedResult.notes,
         });
-        recordSupabaseError(sessErr, "Failed to sync workout session");
+        if (sessErr) {
+          recordSupabaseError(sessErr, "Failed to sync workout session");
+          if (!shouldKeepLocalOnError(sessErr)) {
+            setWorkoutSessions(prevSessions);
+            return savedResult;
+          }
+        }
 
         if (!sessErr) {
           if (savedResult.sets.length > 0) {
             const { error: setsErr } = await supabase
               .from("workout_sets")
               .upsert(savedResult.sets, { onConflict: "id" });
-            recordSupabaseError(setsErr, "Failed to sync workout sets");
+            if (setsErr) {
+              recordSupabaseError(setsErr, "Failed to sync workout sets");
+              if (!shouldKeepLocalOnError(setsErr)) {
+                setWorkoutSessions(prevSessions);
+                return savedResult;
+              }
+            }
           }
 
           if (previousSession) {
@@ -1235,7 +1405,9 @@ export function CalGymProvider({ children }: { children: React.ReactNode }) {
                 .from("workout_sets")
                 .delete()
                 .in("id", removedSetIds);
-              recordSupabaseError(delErr, "Failed to remove deleted workout sets");
+              if (delErr) {
+                recordSupabaseError(delErr, "Failed to remove deleted workout sets");
+              }
             }
           }
         }
@@ -1245,7 +1417,6 @@ export function CalGymProvider({ children }: { children: React.ReactNode }) {
     },
     [
       exercises,
-      workoutSessions,
       recomputeAllSessionPRs,
       supabaseConfigured,
       resolveAuthenticatedUserId,
@@ -1255,6 +1426,7 @@ export function CalGymProvider({ children }: { children: React.ReactNode }) {
 
   const deleteWorkoutSession = useCallback(
     async (id: string) => {
+      const prevSessions = workoutSessionsRef.current;
       setWorkoutSessions((prev) =>
         recomputeAllSessionPRs(
           prev.filter((s) => s.id !== id),
@@ -1267,7 +1439,12 @@ export function CalGymProvider({ children }: { children: React.ReactNode }) {
           .from("workout_sessions")
           .delete()
           .eq("id", id);
-        recordSupabaseError(error, "Failed to delete workout session");
+        if (error) {
+          recordSupabaseError(error, "Failed to delete workout session");
+          if (!shouldKeepLocalOnError(error)) {
+            setWorkoutSessions(prevSessions);
+          }
+        }
       }
     },
     [exercises, recomputeAllSessionPRs, supabaseConfigured, recordSupabaseError]
@@ -1277,16 +1454,18 @@ export function CalGymProvider({ children }: { children: React.ReactNode }) {
     async (input: {
       log_date: string;
       weight_kg: number;
-      body_fat_pct: number | null;
+      body_fat_pct?: number | null;
     }) => {
       const { id: userId } = await resolveAuthenticatedUserId();
+      const prevMetrics = bodyMetricsRef.current;
+      const existing = prevMetrics.find((m) => m.log_date === input.log_date);
       const entry: BodyMetricEntry = {
-        id: makeId(),
+        id: existing && isValidUuid(existing.id) ? existing.id : makeId(),
         user_id: userId,
         log_date: input.log_date,
         weight_kg: input.weight_kg,
-        body_fat_pct: input.body_fat_pct,
-        created_at: new Date().toISOString(),
+        body_fat_pct: input.body_fat_pct ?? null,
+        created_at: existing?.created_at ?? new Date().toISOString(),
       };
       setBodyMetrics((prev) => {
         const filtered = prev.filter((m) => m.log_date !== input.log_date);
@@ -1299,12 +1478,18 @@ export function CalGymProvider({ children }: { children: React.ReactNode }) {
         const { error } = await supabase
           .from("body_metrics")
           .upsert(entry, { onConflict: "user_id,log_date" });
-        if (error) {
-          // Fallback to insert if unique constraint on (user_id, log_date) was not added yet
+        let writeErr = error;
+        if (error?.code === "42P10") {
           const { error: fallbackErr } = await supabase
             .from("body_metrics")
             .insert(entry);
-          recordSupabaseError(fallbackErr, "Failed to sync body metric");
+          writeErr = fallbackErr;
+        }
+        if (writeErr) {
+          recordSupabaseError(writeErr, "Failed to sync body metric");
+          if (!shouldKeepLocalOnError(writeErr)) {
+            setBodyMetrics(prevMetrics);
+          }
         }
       }
     },
@@ -1313,6 +1498,7 @@ export function CalGymProvider({ children }: { children: React.ReactNode }) {
 
   const deleteBodyMetric = useCallback(
     async (id: string) => {
+      const prevMetrics = bodyMetricsRef.current;
       setBodyMetrics((prev) => prev.filter((m) => m.id !== id));
       if (supabaseConfigured && isValidUuid(id)) {
         const supabase = createSupabaseBrowserClient();
@@ -1320,7 +1506,12 @@ export function CalGymProvider({ children }: { children: React.ReactNode }) {
           .from("body_metrics")
           .delete()
           .eq("id", id);
-        recordSupabaseError(error, "Failed to delete body metric");
+        if (error) {
+          recordSupabaseError(error, "Failed to delete body metric");
+          if (!shouldKeepLocalOnError(error)) {
+            setBodyMetrics(prevMetrics);
+          }
+        }
       }
     },
     [supabaseConfigured, recordSupabaseError]

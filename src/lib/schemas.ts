@@ -168,9 +168,6 @@ export const WorkoutSetInputSchema = z
 export const BodyMetricInputSchema = z.object({
   log_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   weight_display: z.coerce.number().positive("Weight must be greater than 0").max(700),
-  body_fat_pct: z
-    .union([z.literal(""), z.coerce.number().min(2).max(75)])
-    .optional(),
 });
 
 export type BodyMetricInput = z.infer<typeof BodyMetricInputSchema>;

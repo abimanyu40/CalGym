@@ -74,11 +74,42 @@ export default function HistoryPage() {
     [todayDateStr, rangeDays]
   );
 
+  const foodsByDate = useMemo(() => {
+    const map = new Map<string, typeof foodLogs>();
+    for (const f of foodLogs) {
+      const list = map.get(f.log_date);
+      if (list) list.push(f);
+      else map.set(f.log_date, [f]);
+    }
+    return map;
+  }, [foodLogs]);
+
+  const weightByDate = useMemo(() => {
+    const map = new Map<string, (typeof bodyMetrics)[number]>();
+    for (const m of bodyMetrics) {
+      map.set(m.log_date, m);
+    }
+    return map;
+  }, [bodyMetrics]);
+
+  const sessionsByDate = useMemo(() => {
+    const map = new Map<string, typeof workoutSessions>();
+    for (const sess of workoutSessions) {
+      const dateStr = getLocalDateString(
+        new Date(sess.started_at),
+        profile.timezone
+      );
+      const list = map.get(dateStr);
+      if (list) list.push(sess);
+      else map.set(dateStr, [sess]);
+    }
+    return map;
+  }, [workoutSessions, profile.timezone]);
+
   const calorieChartData = useMemo(() => {
     return dateWindow.map((dateStr) => {
-      const kcal = foodLogs
-        .filter((f) => f.log_date === dateStr)
-        .reduce((s, f) => s + f.calories_kcal, 0);
+      const dayFoods = foodsByDate.get(dateStr) ?? [];
+      const kcal = dayFoods.reduce((s, f) => s + f.calories_kcal, 0);
       return {
         date: dateStr,
         shortDate: dateStr.slice(5),
@@ -86,15 +117,19 @@ export default function HistoryPage() {
         target_kcal: profile.calorie_target_kcal,
       };
     });
-  }, [dateWindow, foodLogs, profile.calorie_target_kcal]);
+  }, [dateWindow, foodsByDate, profile.calorie_target_kcal]);
 
   const weightChartData = useMemo(() => {
-    return bodyMetrics.slice(-rangeDays).map((m) => ({
-      date: m.log_date,
-      shortDate: m.log_date.slice(5),
-      weight_display: formatWeightValue(m.weight_kg, weightUnit),
-    }));
-  }, [bodyMetrics, rangeDays, weightUnit]);
+    const startStr = dateWindow[0];
+    const endStr = dateWindow[dateWindow.length - 1];
+    return bodyMetrics
+      .filter((m) => m.log_date >= startStr && m.log_date <= endStr)
+      .map((m) => ({
+        date: m.log_date,
+        shortDate: m.log_date.slice(5),
+        weight_display: formatWeightValue(m.weight_kg, weightUnit),
+      }));
+  }, [bodyMetrics, dateWindow, weightUnit]);
 
   const strengthChartData = useMemo(() => {
     const sessionsChronological = [...workoutSessions].sort((a, b) =>
@@ -157,6 +192,7 @@ export default function HistoryPage() {
       reps: number;
       est1RmKg: number;
       dateStr: string;
+      startedAt: string;
     }> = [];
 
     for (const sess of workoutSessions) {
@@ -180,26 +216,24 @@ export default function HistoryPage() {
             reps: s.reps,
             est1RmKg: calculateEpley1RM(s.weight_kg, s.reps),
             dateStr,
+            startedAt: sess.started_at,
           });
         }
       }
     }
-    return records;
+    return records.sort((a, b) => b.startedAt.localeCompare(a.startedAt));
   }, [workoutSessions, exerciseMap, profile.timezone]);
 
   // Unified Daily Timeline grouped by user's local date
   const timelineDays = useMemo(() => {
-    const datesSet = new Set<string>();
-    for (const f of foodLogs) datesSet.add(f.log_date);
-    for (const m of bodyMetrics) datesSet.add(m.log_date);
-    for (const sess of workoutSessions) {
-      datesSet.add(
-        getLocalDateString(new Date(sess.started_at), profile.timezone)
-      );
-    }
+    const datesSet = new Set<string>([
+      ...foodsByDate.keys(),
+      ...weightByDate.keys(),
+      ...sessionsByDate.keys(),
+    ]);
 
     return Array.from(datesSet).sort((a, b) => b.localeCompare(a));
-  }, [foodLogs, bodyMetrics, workoutSessions, profile.timezone]);
+  }, [foodsByDate, weightByDate, sessionsByDate]);
 
   const selectedExerciseName =
     exerciseMap.get(selectedExerciseId)?.name ?? "Barbell Bench Press";
@@ -226,10 +260,10 @@ export default function HistoryPage() {
               type="button"
               onClick={() => setRangeDays(7)}
               aria-pressed={rangeDays === 7}
-              className={`min-h-[40px] rounded px-3 py-1 text-xs font-bold ${
+              className={`min-h-[40px] rounded px-3 py-1 text-xs font-bold transition-[color,background-color,transform] duration-150 active:scale-[0.97] ${
                 rangeDays === 7
                   ? "bg-[var(--accent-primary)] text-white"
-                  : "text-[var(--text-primary)]"
+                  : "text-[var(--text-primary)] hover:bg-[var(--bg-surface)]"
               }`}
             >
               Last 7 Days
@@ -238,10 +272,10 @@ export default function HistoryPage() {
               type="button"
               onClick={() => setRangeDays(30)}
               aria-pressed={rangeDays === 30}
-              className={`min-h-[40px] rounded px-3 py-1 text-xs font-bold ${
+              className={`min-h-[40px] rounded px-3 py-1 text-xs font-bold transition-[color,background-color,transform] duration-150 active:scale-[0.97] ${
                 rangeDays === 30
                   ? "bg-[var(--accent-primary)] text-white"
-                  : "text-[var(--text-primary)]"
+                  : "text-[var(--text-primary)] hover:bg-[var(--bg-surface)]"
               }`}
             >
               Last 30 Days
@@ -287,7 +321,7 @@ export default function HistoryPage() {
 
       {/* Strength PR Ledger (V1 rule: PR badges apply only to strength exercises) */}
       <Card className="space-y-3">
-        <div className="flex items-center justify-between border-b border-[var(--border-default)] pb-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-default)] pb-2">
           <div>
             <h2 className="text-base font-bold text-[var(--text-primary)]">
               Strength Personal Records (PRs)
@@ -361,22 +395,14 @@ export default function HistoryPage() {
         ) : (
           <div className="space-y-3">
             {timelineDays.map((dateStr) => {
-              const dayFoods = foodLogs.filter((f) => f.log_date === dateStr);
+              const dayFoods = foodsByDate.get(dateStr) ?? [];
               const dayKcal = dayFoods.reduce(
                 (s, f) => s + f.calories_kcal,
                 0
               );
               const dayProtein = dayFoods.reduce((s, f) => s + f.protein_g, 0);
-              const daySessions = workoutSessions.filter(
-                (sess) =>
-                  getLocalDateString(
-                    new Date(sess.started_at),
-                    profile.timezone
-                  ) === dateStr
-              );
-              const dayWeight = bodyMetrics.find(
-                (m) => m.log_date === dateStr
-              );
+              const daySessions = sessionsByDate.get(dateStr) ?? [];
+              const dayWeight = weightByDate.get(dateStr);
 
               return (
                 <Card key={dateStr} className="space-y-3">

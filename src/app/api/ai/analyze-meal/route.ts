@@ -6,6 +6,8 @@ import { resolveAuthorizedAiUser } from "@/lib/ai/auth";
 import {
   reserveAiScanQuota,
   refundAiScanQuota,
+  QuotaStorageError,
+  type QuotaReservationResult,
 } from "@/lib/ai/quota-ledger";
 
 const MAX_IMAGE_BYTES = 2 * 1024 * 1024; // 2 MB
@@ -100,10 +102,21 @@ export async function POST(request: NextRequest) {
   const scanDate = getLocalDateString(new Date(), timezone);
 
   // Step 1: Reserve 1 daily scan atomically before calling the external Vision API
-  const reservation = await reserveAiScanQuota({
-    userId: auth.userId,
-    scanDate,
-  });
+  let reservation: QuotaReservationResult;
+  try {
+    reservation = await reserveAiScanQuota({
+      userId: auth.userId,
+      scanDate,
+    });
+  } catch (err) {
+    if (err instanceof QuotaStorageError) {
+      return NextResponse.json(
+        { error: { code: err.code, message: err.message } },
+        { status: err.statusCode }
+      );
+    }
+    throw err;
+  }
 
   if (!reservation.allowed) {
     const isGlobal = reservation.reason === "GLOBAL_LIMIT_REACHED";
@@ -138,10 +151,15 @@ export async function POST(request: NextRequest) {
       },
     });
   } catch (err) {
-    const refundedUsed = await refundAiScanQuota({
-      userId: auth.userId,
-      scanDate,
-    });
+    let refundedUsed = Math.max(0, reservation.used - 1);
+    try {
+      refundedUsed = await refundAiScanQuota({
+        userId: auth.userId,
+        scanDate,
+      });
+    } catch {
+      // Preserve upstream AI error response even if refund write fails
+    }
     const remaining = Math.max(0, reservation.limit - refundedUsed);
 
     if (err instanceof AIProviderError) {

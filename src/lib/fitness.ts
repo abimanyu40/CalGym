@@ -98,3 +98,96 @@ export function evaluateStrengthPRs<T extends EvaluableSet>(
     };
   });
 }
+
+export interface HistoricalWorkoutSet {
+  exercise_id: string;
+  set_number: number;
+  weight_kg: number | null;
+  reps: number | null;
+  duration_min: number | null;
+  distance_km: number | null;
+  completed: boolean;
+}
+
+export interface HistoricalWorkoutSession {
+  id: string;
+  name: string;
+  started_at: string;
+  ended_at?: string | null;
+  sets: HistoricalWorkoutSet[];
+}
+
+export interface ExerciseLastSessionSummary {
+  session_id: string;
+  session_name: string;
+  sets: HistoricalWorkoutSet[];
+}
+
+function parseTimestampMs(iso: string | null | undefined): number {
+  if (!iso) return 0;
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+export function compareSessionsNewestFirst(
+  a: Pick<HistoricalWorkoutSession, "started_at" | "ended_at">,
+  b: Pick<HistoricalWorkoutSession, "started_at" | "ended_at">
+): number {
+  const startDiff = parseTimestampMs(b.started_at) - parseTimestampMs(a.started_at);
+  if (startDiff !== 0) return startDiff;
+  return (
+    parseTimestampMs(b.ended_at ?? b.started_at) -
+    parseTimestampMs(a.ended_at ?? a.started_at)
+  );
+}
+
+/**
+ * Maps each exercise_id to its completed sets from the most recent finished session,
+ * ordered by set_number ascending so the next workout matches set-by-set.
+ */
+export function buildLastExerciseSetsMap(
+  sessions: HistoricalWorkoutSession[],
+  excludeSessionId?: string | null
+): Map<string, ExerciseLastSessionSummary> {
+  const result = new Map<string, ExerciseLastSessionSummary>();
+  const orderedSessions = [...sessions].sort(compareSessionsNewestFirst);
+
+  for (const sess of orderedSessions) {
+    if (excludeSessionId && sess.id === excludeSessionId) continue;
+
+    const groupedInSession = new Map<string, HistoricalWorkoutSet[]>();
+    for (const s of sess.sets) {
+      if (!s.completed) continue;
+      if (result.has(s.exercise_id)) continue;
+      const list = groupedInSession.get(s.exercise_id) ?? [];
+      list.push(s);
+      groupedInSession.set(s.exercise_id, list);
+    }
+
+    for (const [exerciseId, completedSets] of groupedInSession.entries()) {
+      const sortedSets = [...completedSets].sort(
+        (a, b) => a.set_number - b.set_number
+      );
+      result.set(exerciseId, {
+        session_id: sess.id,
+        session_name: sess.name,
+        sets: sortedSets,
+      });
+    }
+  }
+
+  return result;
+}
+
+/**
+ * Returns the previous set matching the 0-based index, or falls back to the
+ * final completed set when adding extra sets beyond yesterday's count.
+ */
+export function getCarryoverSetForIndex(
+  summary: ExerciseLastSessionSummary | undefined,
+  setIndex: number
+): HistoricalWorkoutSet | null {
+  if (!summary || summary.sets.length === 0) return null;
+  const clampedIdx = Math.max(0, setIndex);
+  return summary.sets[clampedIdx] ?? summary.sets[summary.sets.length - 1];
+}

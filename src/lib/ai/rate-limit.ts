@@ -32,5 +32,10 @@ export function consumeEstimateFoodRateLimit(
       }
     }
   }
+  while (userRequestTimestamps.size > 5000) {
+    const oldestKey = userRequestTimestamps.keys().next().value;
+    if (oldestKey === undefined) break;
+    userRequestTimestamps.delete(oldestKey);
+  }
   return true;
 }

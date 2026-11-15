@@ -15,7 +15,11 @@ Every commit describes what changed and is logged under `(Pending version)` in *
 - `(Pending version)` (2026-11-15)
   - `52ebdcd` - Simplify mobile UI across App Shell, Today, Calories, Gym, History, and Settings while preserving rich desktop views
   - `ae7fe29` - Add CSS-only motion (staggered page enter, modal sheet/pop-in, progress bars grow-in, button press scale) and theme-aware card shadows plus input hover/focus states; respects reduced motion
-  - `(Pending commit)` - Add persistent background active workout timer, cross-tab floating workout overlay with live elapsed/rest clocks, service-worker rest notification, and unit tests
+  - `3f3fa1c` - Add persistent background active workout timer, cross-tab floating workout overlay with live elapsed/rest clocks, service-worker rest notification, and unit tests
+  - `(Pending commit)` - Add live background workout notification (Duration + Rest Timer), per-set latest workout carryover across templates/manual exercise adds/Add Set, and cross-tab UI/animation consistency polish
+  - `(Pending commit)` - Allow editing logged workout duration in minutes in Edit Session mode and add confirmation summary modal for Finish & Save / Update Logged Session
+  - `(Pending commit)` - Remove Body Fat % field and validation from bodyweight logging so only body weight is logged
+  - `(Pending commit)` - Fix 13 ponytail-audit issues across middleware auth callback, fail-closed AI quota ledger, bounded rate limiter, cross-user workout isolation & unit conversion, custom exercise delete guard, store concurrency/rollback/UTC/midnight sync, onboarding errors, and history filtering; remove unused clsx/unit helpers, use device timezone helper in Settings, and add tests
 - `1.1.1` (2026-11-15)
   - `cb25495` - Support NEXT_PUBLIC_SITE_URL and forwarded host in auth email redirect and callback
 - `1.1.0` (2026-11-15)

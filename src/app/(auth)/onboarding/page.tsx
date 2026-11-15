@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect } from "react";
+import React from "react";
 import { useRouter } from "next/navigation";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -30,8 +30,8 @@ export default function OnboardingPage() {
   const {
     register,
     handleSubmit,
-    setValue,
     watch,
+    setValue,
     formState: { errors, isSubmitting },
   } = useForm<OnboardingInput>({
     resolver: zodResolver(OnboardingSchema),
@@ -45,12 +45,6 @@ export default function OnboardingPage() {
       default_rest_sec: profile.default_rest_sec ?? 90,
     },
   });
-
-  useEffect(() => {
-    if (detectedTz) {
-      setValue("timezone", detectedTz);
-    }
-  }, [detectedTz, setValue]);
 
   const selectedUnit = watch("weight_unit");
 
@@ -186,6 +180,11 @@ export default function OnboardingPage() {
               className="tabular-nums"
               {...register("protein_target_g")}
             />
+            {errors.protein_target_g && (
+              <p className="mt-1 text-xs font-medium text-[var(--status-danger)]">
+                {errors.protein_target_g.message}
+              </p>
+            )}
           </div>
           <div>
             <Label htmlFor="onboarding-carbs">Carbs (g)</Label>
@@ -195,6 +194,11 @@ export default function OnboardingPage() {
               className="tabular-nums"
               {...register("carbs_target_g")}
             />
+            {errors.carbs_target_g && (
+              <p className="mt-1 text-xs font-medium text-[var(--status-danger)]">
+                {errors.carbs_target_g.message}
+              </p>
+            )}
           </div>
           <div>
             <Label htmlFor="onboarding-fat">Fat (g)</Label>
@@ -204,6 +208,11 @@ export default function OnboardingPage() {
               className="tabular-nums"
               {...register("fat_target_g")}
             />
+            {errors.fat_target_g && (
+              <p className="mt-1 text-xs font-medium text-[var(--status-danger)]">
+                {errors.fat_target_g.message}
+              </p>
+            )}
           </div>
         </div>
 

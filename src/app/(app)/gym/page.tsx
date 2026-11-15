@@ -37,11 +37,16 @@ import {
   resolveCanonicalWeightKg,
 } from "@/lib/units";
 import {
+  buildLastExerciseSetsMap,
   calculateEpley1RM,
   calculateSessionStrengthVolumeKg,
+  getCarryoverSetForIndex,
+  type ExerciseLastSessionSummary,
 } from "@/lib/fitness";
 import {
+  computeEndedAtFromDurationSec,
   formatClock,
+  getLoggedDurationSec,
   useActiveWorkout,
   type DraftExerciseBlock,
   type DraftSetRow,
@@ -89,6 +94,8 @@ export default function GymPage() {
     workoutName,
     setWorkoutName,
     workoutStartedAt,
+    editedDurationSec,
+    setEditedDurationSec,
     workoutNotes,
     blocks,
     setBlocks,
@@ -108,12 +115,15 @@ export default function GymPage() {
   } | null>(null);
 
   const [customRestDraft, setCustomRestDraft] = useState<string | null>(null);
+  const [durationMinDraft, setDurationMinDraft] = useState<string | null>(null);
 
   // Modals
   const [isAddExerciseModalOpen, setIsAddExerciseModalOpen] = useState(false);
   const [isCustomExerciseModalOpen, setIsCustomExerciseModalOpen] =
     useState(false);
   const [isTemplateModalOpen, setIsTemplateModalOpen] = useState(false);
+  const [isSaveConfirmModalOpen, setIsSaveConfirmModalOpen] = useState(false);
+  const [isSavingSession, setIsSavingSession] = useState(false);
 
   // Catalog filter state
   const [catalogMuscleFilter, setCatalogMuscleFilter] = useState<
@@ -153,36 +163,66 @@ export default function GymPage() {
     return map;
   }, [exercises]);
 
-  // Last session lookup per exercise_id
-  const lastSessionSetByExercise = useMemo(() => {
-    const map = new Map<
-      string,
-      {
-        weight_kg: number | null;
-        reps: number | null;
-        duration_min: number | null;
-        distance_km: number | null;
-        session_name: string;
-      }
-    >();
+  // Last finished workout per exercise (with per-set completed values)
+  const lastExerciseHistoryMap = useMemo(
+    () => buildLastExerciseSetsMap(workoutSessions, editingSessionId),
+    [workoutSessions, editingSessionId]
+  );
 
-    for (const sess of workoutSessions) {
-      if (sess.id === editingSessionId) continue;
-      for (const s of sess.sets) {
-        if (!s.completed) continue;
-        if (!map.has(s.exercise_id)) {
-          map.set(s.exercise_id, {
-            weight_kg: s.weight_kg,
-            reps: s.reps,
-            duration_min: s.duration_min,
-            distance_km: s.distance_km,
-            session_name: sess.name,
-          });
-        }
-      }
+  const buildCarryoverDraftRow = (params: {
+    exerciseId: string;
+    isCardio: boolean;
+    setNumber: number;
+    setIndex: number;
+    summary?: ExerciseLastSessionSummary;
+    fallbackReps?: number;
+    restSec: number;
+  }): DraftSetRow => {
+    const matched = getCarryoverSetForIndex(params.summary, params.setIndex);
+    if (params.isCardio) {
+      const hasDist =
+        matched?.distance_km !== null && matched?.distance_km !== undefined;
+      const distKm = matched?.distance_km ?? 3;
+      const distStr = formatDisplayNumber(formatDistanceValue(distKm, distUnit));
+      return {
+        id: makeId(),
+        exercise_id: params.exerciseId,
+        set_number: params.setNumber,
+        original_weight_kg: null,
+        original_weight_display: "",
+        weight_input: "",
+        reps_input: "",
+        duration_input: String(matched?.duration_min ?? 20),
+        original_distance_km: hasDist ? (matched?.distance_km ?? null) : null,
+        original_distance_display: hasDist ? distStr : "",
+        distance_input: distStr,
+        completed: false,
+        rest_sec: params.restSec,
+      };
     }
-    return map;
-  }, [workoutSessions, editingSessionId]);
+
+    const hasWeight =
+      matched?.weight_kg !== null && matched?.weight_kg !== undefined;
+    const weightKg = matched?.weight_kg ?? 40;
+    const weightStr = formatDisplayNumber(
+      formatWeightValue(weightKg, weightUnit)
+    );
+    return {
+      id: makeId(),
+      exercise_id: params.exerciseId,
+      set_number: params.setNumber,
+      original_weight_kg: hasWeight ? (matched?.weight_kg ?? null) : null,
+      original_weight_display: hasWeight ? weightStr : "",
+      weight_input: weightStr,
+      reps_input: String(matched?.reps ?? params.fallbackReps ?? 10),
+      duration_input: "",
+      original_distance_km: null,
+      original_distance_display: "",
+      distance_input: "",
+      completed: false,
+      rest_sec: params.restSec,
+    };
+  };
 
   const effectiveRestSec = useMemo(() => {
     if (customRestDraft !== null && customRestDraft.trim() !== "") {
@@ -235,34 +275,21 @@ export default function GymPage() {
     const nextBlocks: DraftExerciseBlock[] = tpl.exercises.map((te) => {
       const ex = exerciseMap.get(te.exercise_id);
       const isCardio = ex?.tracking_type === "cardio";
-      const last = lastSessionSetByExercise.get(te.exercise_id);
-
-      const defaultWeightKg = last?.weight_kg ?? 40;
-      const defaultWeightStr = formatDisplayNumber(
-        formatWeightValue(defaultWeightKg, weightUnit)
-      );
-      const defaultDistKm = last?.distance_km ?? 3;
-      const defaultDistStr = formatDisplayNumber(
-        formatDistanceValue(defaultDistKm, distUnit)
-      );
+      const summary = lastExerciseHistoryMap.get(te.exercise_id);
 
       const sets: DraftSetRow[] = Array.from({
         length: isCardio ? 1 : te.target_sets,
-      }).map((_, idx) => ({
-        id: makeId(),
-        exercise_id: te.exercise_id,
-        set_number: idx + 1,
-        original_weight_kg: last?.weight_kg ?? null,
-        original_weight_display: last?.weight_kg ? defaultWeightStr : "",
-        weight_input: isCardio ? "" : defaultWeightStr,
-        reps_input: isCardio ? "" : String(te.target_reps),
-        duration_input: isCardio ? String(last?.duration_min ?? 20) : "",
-        original_distance_km: last?.distance_km ?? null,
-        original_distance_display: last?.distance_km ? defaultDistStr : "",
-        distance_input: isCardio ? defaultDistStr : "",
-        completed: false,
-        rest_sec: effectiveRestSec,
-      }));
+      }).map((_, idx) =>
+        buildCarryoverDraftRow({
+          exerciseId: te.exercise_id,
+          isCardio,
+          setNumber: idx + 1,
+          setIndex: idx,
+          summary,
+          fallbackReps: te.target_reps,
+          restSec: effectiveRestSec,
+        })
+      );
 
       return {
         exercise_id: te.exercise_id,
@@ -271,6 +298,8 @@ export default function GymPage() {
       };
     });
 
+    setDurationMinDraft(null);
+    setIsSaveConfirmModalOpen(false);
     startWorkout({
       activeTemplateId: tpl.id,
       workoutName: tpl.name,
@@ -332,11 +361,15 @@ export default function GymPage() {
       })
     );
 
+    const loggedSec = getLoggedDurationSec(sess.started_at, sess.ended_at);
+    setDurationMinDraft(null);
+    setIsSaveConfirmModalOpen(false);
     startWorkout({
       editingSessionId: sess.id,
       activeTemplateId: sess.template_id,
       workoutName: sess.name,
       workoutStartedAt: sess.started_at,
+      editedDurationSec: loggedSec,
       workoutNotes: sess.notes ?? "",
       blocks: nextBlocks,
     });
@@ -348,21 +381,16 @@ export default function GymPage() {
     if (!ex) return;
 
     const isCardio = ex.tracking_type === "cardio";
-    const newRow: DraftSetRow = {
-      id: makeId(),
-      exercise_id: ex.id,
-      set_number: 1,
-      original_weight_kg: null,
-      original_weight_display: "",
-      weight_input: isCardio ? "" : "40",
-      reps_input: isCardio ? "" : "10",
-      duration_input: isCardio ? "20" : "",
-      original_distance_km: null,
-      original_distance_display: "",
-      distance_input: isCardio ? "3.0" : "",
-      completed: false,
-      rest_sec: effectiveRestSec,
-    };
+    const summary = lastExerciseHistoryMap.get(ex.id);
+    const newRow = buildCarryoverDraftRow({
+      exerciseId: ex.id,
+      isCardio,
+      setNumber: 1,
+      setIndex: 0,
+      summary,
+      fallbackReps: 10,
+      restSec: effectiveRestSec,
+    });
 
     const newBlock: DraftExerciseBlock = {
       exercise_id: ex.id,
@@ -382,28 +410,65 @@ export default function GymPage() {
       prev.map((b, idx) => {
         if (idx !== blockIndex) return b;
         const lastSet = b.sets[b.sets.length - 1];
-        const nextSetNumber = b.sets.length + 1;
+        const nextIndex = b.sets.length;
+        const nextSetNumber = nextIndex + 1;
+        const ex = exerciseMap.get(b.exercise_id);
+        const isCardio = ex?.tracking_type === "cardio";
+        const summary = lastExerciseHistoryMap.get(b.exercise_id);
+        const lastMatched = getCarryoverSetForIndex(summary, nextIndex - 1);
+        const hasDistinctNextHistory = Boolean(summary && summary.sets[nextIndex]);
+        const prevBaselineUnedited = Boolean(
+          lastSet &&
+            lastMatched &&
+            (isCardio
+              ? lastSet.duration_input === String(lastMatched.duration_min ?? 20) &&
+                lastSet.distance_input ===
+                  formatDisplayNumber(
+                    formatDistanceValue(lastMatched.distance_km ?? 3, distUnit)
+                  )
+              : lastSet.weight_input ===
+                  formatDisplayNumber(
+                    formatWeightValue(lastMatched.weight_kg ?? 40, weightUnit)
+                  ) &&
+                (lastMatched.reps === null ||
+                  lastSet.reps_input === String(lastMatched.reps)))
+        );
+
+        const nextRow: DraftSetRow =
+          hasDistinctNextHistory && prevBaselineUnedited
+            ? buildCarryoverDraftRow({
+                exerciseId: b.exercise_id,
+                isCardio,
+                setNumber: nextSetNumber,
+                setIndex: nextIndex,
+                summary,
+                fallbackReps: Number(lastSet?.reps_input) || 10,
+                restSec: b.rest_sec,
+              })
+            : {
+                id: makeId(),
+                exercise_id: b.exercise_id,
+                set_number: nextSetNumber,
+                original_weight_kg: lastSet?.original_weight_kg ?? null,
+                original_weight_display: lastSet?.original_weight_display ?? "",
+                weight_input:
+                  lastSet?.weight_input ??
+                  formatDisplayNumber(formatWeightValue(40, weightUnit)),
+                reps_input: lastSet?.reps_input ?? "10",
+                duration_input: lastSet?.duration_input ?? "20",
+                original_distance_km: lastSet?.original_distance_km ?? null,
+                original_distance_display:
+                  lastSet?.original_distance_display ?? "",
+                distance_input:
+                  lastSet?.distance_input ??
+                  formatDisplayNumber(formatDistanceValue(3, distUnit)),
+                completed: false,
+                rest_sec: b.rest_sec,
+              };
+
         return {
           ...b,
-          sets: [
-            ...b.sets,
-            {
-              id: makeId(),
-              exercise_id: b.exercise_id,
-              set_number: nextSetNumber,
-              original_weight_kg: lastSet?.original_weight_kg ?? null,
-              original_weight_display: lastSet?.original_weight_display ?? "",
-              weight_input: lastSet?.weight_input ?? "40",
-              reps_input: lastSet?.reps_input ?? "10",
-              duration_input: lastSet?.duration_input ?? "20",
-              original_distance_km: lastSet?.original_distance_km ?? null,
-              original_distance_display:
-                lastSet?.original_distance_display ?? "",
-              distance_input: lastSet?.distance_input ?? "3.0",
-              completed: false,
-              rest_sec: b.rest_sec,
-            },
-          ],
+          sets: [...b.sets, nextRow],
         };
       })
     );
@@ -470,9 +535,47 @@ export default function GymPage() {
     return calculateSessionStrengthVolumeKg(flat);
   }, [blocks, exerciseMap, weightUnit]);
 
-  const handleSaveWorkout = async () => {
-    setFeedback(null);
+  const totalSetsCount = blocks.reduce((acc, b) => acc + b.sets.length, 0);
+  const completedSetsCount = blocks.reduce(
+    (acc, b) => acc + b.sets.filter((s) => s.completed).length,
+    0
+  );
 
+  const resolveValidatedDurationSec = ():
+    | { ok: true; durationSec: number | null }
+    | { ok: false; error: string } => {
+    if (!editingSessionId) {
+      return { ok: true, durationSec: null };
+    }
+    if (durationMinDraft !== null) {
+      const trimmed = durationMinDraft.trim();
+      const mins = Number(trimmed);
+      if (!trimmed || !Number.isFinite(mins) || mins < 0) {
+        return {
+          ok: false,
+          error: "Workout duration (min) must be 0 or greater.",
+        };
+      }
+      return { ok: true, durationSec: Math.round(mins * 60) };
+    }
+    return { ok: true, durationSec: Math.max(0, editedDurationSec ?? 0) };
+  };
+
+  const buildValidatedSaveSets = ():
+    | {
+        ok: true;
+        sets: Array<{
+          id: string;
+          exercise_id: string;
+          set_number: number;
+          weight_kg: number | null;
+          reps: number | null;
+          duration_min: number | null;
+          distance_km: number | null;
+          completed: boolean;
+        }>;
+      }
+    | { ok: false; error: string } => {
     const flatSets: Array<{
       id: string;
       exercise_id: string;
@@ -500,11 +603,10 @@ export default function GymPage() {
           });
           const reps = Math.round(Number(s.reps_input) || 0);
           if (weightKg < 0 || reps <= 0) {
-            setFeedback({
-              tone: "error",
-              text: `${ex.name} Set #${s.set_number} requires reps greater than 0.`,
-            });
-            return;
+            return {
+              ok: false,
+              error: `${ex.name} Set #${s.set_number} requires reps greater than 0.`,
+            };
           }
           flatSets.push({
             id: s.id,
@@ -526,11 +628,10 @@ export default function GymPage() {
           });
 
           if (durationMin <= 0 && distanceKm <= 0) {
-            setFeedback({
-              tone: "error",
-              text: `${ex.name} requires duration (min) or distance (${distUnit}) greater than 0.`,
-            });
-            return;
+            return {
+              ok: false,
+              error: `${ex.name} requires duration (min) or distance (${distUnit}) greater than 0.`,
+            };
           }
 
           flatSets.push({
@@ -548,31 +649,76 @@ export default function GymPage() {
     }
 
     if (flatSets.length === 0) {
-      setFeedback({
-        tone: "error",
-        text: "Complete at least one set before saving the workout session.",
-      });
+      return {
+        ok: false,
+        error: "Complete at least one set before saving the workout session.",
+      };
+    }
+
+    return { ok: true, sets: flatSets };
+  };
+
+  const requestSaveConfirmation = () => {
+    setFeedback(null);
+    const durCheck = resolveValidatedDurationSec();
+    if (!durCheck.ok) {
+      setFeedback({ tone: "error", text: durCheck.error });
+      return;
+    }
+    const setsCheck = buildValidatedSaveSets();
+    if (!setsCheck.ok) {
+      setFeedback({ tone: "error", text: setsCheck.error });
+      return;
+    }
+    setIsSaveConfirmModalOpen(true);
+  };
+
+  const confirmAndSaveWorkout = async () => {
+    setFeedback(null);
+    const durCheck = resolveValidatedDurationSec();
+    if (!durCheck.ok) {
+      setIsSaveConfirmModalOpen(false);
+      setFeedback({ tone: "error", text: durCheck.error });
+      return;
+    }
+    const setsCheck = buildValidatedSaveSets();
+    if (!setsCheck.ok) {
+      setIsSaveConfirmModalOpen(false);
+      setFeedback({ tone: "error", text: setsCheck.error });
       return;
     }
 
-    const saved = await saveWorkoutSession({
-      id: editingSessionId ?? undefined,
-      template_id: activeTemplateId,
-      name: workoutName.trim() || "Workout Session",
-      started_at: workoutStartedAt || new Date().toISOString(),
-      ended_at: new Date().toISOString(),
-      notes: workoutNotes.trim() || null,
-      sets: flatSets,
-    });
+    const wasEditing = editingSessionId !== null;
+    const startedAt = workoutStartedAt || new Date().toISOString();
+    const endedAt = wasEditing
+      ? computeEndedAtFromDurationSec(startedAt, durCheck.durationSec ?? 0)
+      : new Date().toISOString();
 
-    const prCount = saved.sets.filter((s) => s.is_pr).length;
-    endWorkout();
-    setFeedback({
-      tone: "success",
-      text: `Saved "${saved.name}" (${saved.sets.length} completed sets${
-        prCount > 0 ? `, ${prCount} new strength PR!` : ""
-      }).`,
-    });
+    setIsSavingSession(true);
+    try {
+      const saved = await saveWorkoutSession({
+        id: editingSessionId ?? undefined,
+        template_id: activeTemplateId,
+        name: workoutName.trim() || "Workout Session",
+        started_at: startedAt,
+        ended_at: endedAt,
+        notes: workoutNotes.trim() || null,
+        sets: setsCheck.sets,
+      });
+
+      const prCount = saved.sets.filter((s) => s.is_pr).length;
+      setIsSaveConfirmModalOpen(false);
+      setDurationMinDraft(null);
+      endWorkout();
+      setFeedback({
+        tone: "success",
+        text: `${wasEditing ? "Updated" : "Saved"} "${saved.name}" (${
+          saved.sets.length
+        } completed sets${prCount > 0 ? `, ${prCount} new strength PR!` : ""}).`,
+      });
+    } finally {
+      setIsSavingSession(false);
+    }
   };
 
   const handleCreateCustomExercise = async (e: React.FormEvent) => {
@@ -621,10 +767,36 @@ export default function GymPage() {
     return matchesGroup && matchesSearch;
   });
 
-  const formatTimer = (sec: number) => {
-    const m = Math.floor(sec / 60);
-    const s = sec % 60;
-    return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+  const formatTimer = formatClock;
+
+  const formatLatestExerciseSpec = (
+    ex: (typeof exercises)[number],
+    summary?: ExerciseLastSessionSummary
+  ): string | null => {
+    if (!summary || summary.sets.length === 0) return null;
+    const latestSet = summary.sets[summary.sets.length - 1];
+    if (ex.tracking_type === "cardio") {
+      return `${latestSet.duration_min ?? 0} min, ${formatDisplayNumber(
+        formatDistanceValue(latestSet.distance_km ?? 0, distUnit)
+      )} ${distUnit}`;
+    }
+    return `${formatDisplayNumber(
+      formatWeightValue(latestSet.weight_kg ?? 0, weightUnit)
+    )} ${weightUnit} x ${latestSet.reps ?? 0} reps`;
+  };
+
+  const formatSessionDuration = (
+    startIso: string,
+    endIso: string | null | undefined
+  ): string | null => {
+    if (!endIso) return null;
+    const startMs = Date.parse(startIso);
+    const endMs = Date.parse(endIso);
+    if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) {
+      return null;
+    }
+    const mins = Math.max(1, Math.round((endMs - startMs) / 60000));
+    return `${mins} min`;
   };
 
   return (
@@ -690,7 +862,7 @@ export default function GymPage() {
       {feedback && (
         <div
           role={feedback.tone === "error" ? "alert" : "status"}
-          className={`rounded-md border p-3 text-xs sm:text-sm font-medium flex items-center justify-between gap-3 ${
+          className={`animate-banner-in rounded-md border p-3 text-xs sm:text-sm font-medium flex items-center justify-between gap-3 ${
             feedback.tone === "error"
               ? "border-[var(--status-danger)] bg-[var(--status-danger-bg)] text-[var(--status-danger)]"
               : "border-[var(--status-success)] bg-[var(--status-success-bg)] text-[var(--status-success)]"
@@ -715,7 +887,13 @@ export default function GymPage() {
       )}
 
       {/* Built-in Rest Timer Control Bar (Always accessible with Pause button and customizable rest time) */}
-      <Card className="border-[var(--border-strong)] bg-[var(--bg-muted)] p-3 sm:p-4">
+      <Card
+        className={`p-3 sm:p-4 transition-colors duration-200 ${
+          restRunning
+            ? "border-[var(--accent-primary)] bg-[var(--bg-muted)]"
+            : "border-[var(--border-strong)] bg-[var(--bg-muted)]"
+        }`}
+      >
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <div className="h-10 w-10 rounded-md bg-[var(--accent-primary)] text-white flex items-center justify-center shrink-0">
@@ -892,7 +1070,11 @@ export default function GymPage() {
                   <Label htmlFor="workout-session-name" className="mb-0">
                     Session Title
                   </Label>
-                  {workoutActive ? (
+                  {editingSessionId ? (
+                    <span className="inline-flex items-center rounded-full bg-[var(--status-warning-bg)] border border-[var(--status-warning)] px-2 py-0.5 text-[11px] font-bold text-[var(--status-warning)]">
+                      Editing Logged Session
+                    </span>
+                  ) : workoutActive ? (
                     <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--status-success-bg)] border border-[var(--status-success)] px-2 py-0.5 text-[11px] font-bold text-[var(--status-success)]">
                       <span
                         className="h-2 w-2 rounded-full bg-[var(--status-success)] animate-pulse"
@@ -916,12 +1098,66 @@ export default function GymPage() {
 
               <div className="grid grid-cols-2 sm:flex sm:items-center gap-3 sm:gap-5 rounded-md border border-[var(--border-default)] bg-[var(--bg-muted)] px-3.5 py-2.5 tabular-nums">
                 <div>
-                  <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-                    Duration
-                  </div>
-                  <div className="text-lg sm:text-xl font-mono font-black text-[var(--text-primary)]">
-                    {workoutActive ? formatClock(elapsedSec) : "00:00"}
-                  </div>
+                  {editingSessionId ? (
+                    <>
+                      <Label
+                        htmlFor="edit-session-duration-min"
+                        className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]"
+                      >
+                        Duration
+                      </Label>
+                      <div className="flex items-center gap-1.5">
+                        <Input
+                          id="edit-session-duration-min"
+                          type="number"
+                          min={0}
+                          step={1}
+                          inputMode="numeric"
+                          value={
+                            durationMinDraft ??
+                            String(Math.round((editedDurationSec ?? 0) / 60))
+                          }
+                          onChange={(e) => {
+                            const raw = e.target.value;
+                            setDurationMinDraft(raw);
+                            const trimmed = raw.trim();
+                            if (trimmed !== "") {
+                              const mins = Number(trimmed);
+                              if (Number.isFinite(mins) && mins >= 0) {
+                                setEditedDurationSec(Math.round(mins * 60));
+                              }
+                            }
+                          }}
+                          onBlur={() => {
+                            if (durationMinDraft === null) return;
+                            const trimmed = durationMinDraft.trim();
+                            if (trimmed === "") {
+                              setDurationMinDraft(null);
+                              return;
+                            }
+                            const mins = Number(trimmed);
+                            if (Number.isFinite(mins) && mins >= 0) {
+                              setEditedDurationSec(Math.round(mins * 60));
+                              setDurationMinDraft(null);
+                            }
+                          }}
+                          className="h-9 w-20 px-2 py-1 text-base sm:text-lg font-mono font-black"
+                        />
+                        <span className="text-xs font-semibold text-[var(--text-secondary)]">
+                          min
+                        </span>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                        Duration
+                      </div>
+                      <div className="text-lg sm:text-xl font-mono font-black text-[var(--text-primary)]">
+                        {workoutActive ? formatClock(elapsedSec) : "00:00"}
+                      </div>
+                    </>
+                  )}
                 </div>
                 <div className="border-l border-[var(--border-default)] pl-3 sm:pl-5">
                   <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
@@ -961,12 +1197,13 @@ export default function GymPage() {
                   <Button
                     variant="primary"
                     size="sm"
-                    onClick={() =>
+                    onClick={() => {
+                      setDurationMinDraft(null);
                       startWorkout({
                         workoutName: workoutName.trim() || "Workout Session",
                         blocks,
-                      })
-                    }
+                      });
+                    }}
                   >
                     <Play className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>Start Workout</span>
@@ -979,9 +1216,13 @@ export default function GymPage() {
                       if (
                         blocks.length === 0 ||
                         window.confirm(
-                          "Discard this active workout session and stop the timer?"
+                          editingSessionId
+                            ? "Discard your unsaved changes to this logged session?"
+                            : "Discard this active workout session and stop the timer?"
                         )
                       ) {
+                        setDurationMinDraft(null);
+                        setIsSaveConfirmModalOpen(false);
                         endWorkout();
                       }
                     }}
@@ -991,7 +1232,7 @@ export default function GymPage() {
                       aria-hidden="true"
                     />
                     <span className="text-[var(--status-danger)]">
-                      Discard Workout
+                      {editingSessionId ? "Cancel Edit" : "Discard Workout"}
                     </span>
                   </Button>
                 )}
@@ -1048,10 +1289,11 @@ export default function GymPage() {
                 const ex = exerciseMap.get(block.exercise_id);
                 if (!ex) return null;
                 const isCardio = ex.tracking_type === "cardio";
-                const lastSession = lastSessionSetByExercise.get(ex.id);
+                const lastSummary = lastExerciseHistoryMap.get(ex.id);
+                const lastSpec = formatLatestExerciseSpec(ex, lastSummary);
 
                 return (
-                  <Card key={`${ex.id}-${bIdx}`} className="space-y-3">
+                  <Card key={`${ex.id}-${bIdx}`} className="space-y-3 animate-item-in">
                     <div className="flex flex-wrap items-start justify-between gap-2 border-b border-[var(--border-default)] pb-3">
                       <div>
                         <div className="flex items-center gap-2 flex-wrap">
@@ -1067,39 +1309,14 @@ export default function GymPage() {
                         </div>
 
                         <p className="text-xs text-[var(--text-secondary)] mt-1 tabular-nums">
-                          {lastSession ? (
-                            isCardio ? (
-                              <>
-                                Last session
-                                <span className="hidden sm:inline">
-                                  {" "}({lastSession.session_name})
-                                </span>
-                                :{" "}
-                                {lastSession.duration_min ?? 0} min,{" "}
-                                {formatDisplayNumber(
-                                  formatDistanceValue(
-                                    lastSession.distance_km ?? 0,
-                                    distUnit
-                                  )
-                                )}{" "}
-                                {distUnit}
-                              </>
-                            ) : (
-                              <>
-                                Last session
-                                <span className="hidden sm:inline">
-                                  {" "}({lastSession.session_name})
-                                </span>
-                                :{" "}
-                                {formatDisplayNumber(
-                                  formatWeightValue(
-                                    lastSession.weight_kg ?? 0,
-                                    weightUnit
-                                  )
-                                )}{" "}
-                                {weightUnit} x {lastSession.reps ?? 0} reps
-                              </>
-                            )
+                          {lastSummary && lastSpec ? (
+                            <>
+                              Last session
+                              <span className="hidden sm:inline">
+                                {" "}({lastSummary.session_name})
+                              </span>
+                              : {lastSpec}
+                            </>
                           ) : (
                             "No previous session recorded for this exercise"
                           )}
@@ -1312,8 +1529,8 @@ export default function GymPage() {
             <Button
               variant="primary"
               size="lg"
-              onClick={handleSaveWorkout}
-              disabled={blocks.length === 0}
+              onClick={requestSaveConfirmation}
+              disabled={blocks.length === 0 || isSavingSession}
             >
               <Check className="h-5 w-5" aria-hidden="true" />
               <span>
@@ -1333,6 +1550,10 @@ export default function GymPage() {
               <ul className="divide-y divide-[var(--border-default)]">
                 {workoutSessions.slice(0, 5).map((sess) => {
                   const prSets = sess.sets.filter((s) => s.is_pr);
+                  const durLabel = formatSessionDuration(
+                    sess.started_at,
+                    sess.ended_at
+                  );
                   return (
                     <li
                       key={sess.id}
@@ -1344,7 +1565,7 @@ export default function GymPage() {
                             {sess.name}
                           </span>
                           <span className="text-xs text-[var(--text-secondary)] tabular-nums">
-                            ({sess.sets.length} sets)
+                            ({sess.sets.length} sets{durLabel ? ` • ${durLabel}` : ""})
                           </span>
                           {prSets.length > 0 && (
                             <StatusTag tone="success">
@@ -1530,10 +1751,15 @@ export default function GymPage() {
           </Card>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            {filteredCatalog.map((ex) => (
+            {filteredCatalog.map((ex) => {
+              const lastSpec = formatLatestExerciseSpec(
+                ex,
+                lastExerciseHistoryMap.get(ex.id)
+              );
+              return (
               <Card
                 key={ex.id}
-                className="flex flex-col justify-between gap-3 p-4"
+                className="flex flex-col justify-between gap-3 p-4 hover:border-[var(--border-strong)]"
               >
                 <div>
                   <div className="flex items-start justify-between gap-2">
@@ -1550,6 +1776,11 @@ export default function GymPage() {
                       {ex.tracking_type}
                     </span>
                   </p>
+                  {lastSpec && (
+                    <p className="text-[11px] font-mono text-[var(--accent-primary)] mt-1 tabular-nums">
+                      Last: {lastSpec}
+                    </p>
+                  )}
                 </div>
 
                 <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--border-default)]">
@@ -1569,7 +1800,12 @@ export default function GymPage() {
                     <Button
                       variant="ghost"
                       size="sm"
-                      onClick={() => deleteCustomExercise(ex.id)}
+                      onClick={async () => {
+                        const res = await deleteCustomExercise(ex.id);
+                        if (!res.ok && res.error) {
+                          setFeedback({ tone: "error", text: res.error });
+                        }
+                      }}
                       aria-label={`Delete custom exercise ${ex.name}`}
                     >
                       <Trash2
@@ -1580,7 +1816,8 @@ export default function GymPage() {
                   )}
                 </div>
               </Card>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
@@ -1607,17 +1844,23 @@ export default function GymPage() {
           </div>
 
           <ul className="max-h-72 overflow-y-auto divide-y divide-[var(--border-default)] border border-[var(--border-default)] rounded-md">
-            {filteredCatalog.map((ex) => (
+            {filteredCatalog.map((ex) => {
+              const lastSpec = formatLatestExerciseSpec(
+                ex,
+                lastExerciseHistoryMap.get(ex.id)
+              );
+              return (
               <li
                 key={ex.id}
-                className="p-2.5 flex items-center justify-between gap-2 hover:bg-[var(--bg-muted)]"
+                className="p-2.5 flex items-center justify-between gap-2 hover:bg-[var(--bg-muted)] transition-colors"
               >
-                <div>
-                  <div className="text-sm font-bold text-[var(--text-primary)]">
+                <div className="min-w-0">
+                  <div className="text-sm font-bold text-[var(--text-primary)] truncate">
                     {ex.name}
                   </div>
-                  <div className="text-xs text-[var(--text-secondary)]">
-                    {ex.muscle_group} ({ex.equipment}, {ex.tracking_type})
+                  <div className="text-xs text-[var(--text-secondary)] tabular-nums">
+                    {ex.muscle_group} ({ex.equipment})
+                    {lastSpec ? ` • Last: ${lastSpec}` : ""}
                   </div>
                 </div>
                 <Button
@@ -1628,7 +1871,8 @@ export default function GymPage() {
                   <span>Select</span>
                 </Button>
               </li>
-            ))}
+              );
+            })}
           </ul>
         </div>
       </ModalDialog>
@@ -1857,6 +2101,119 @@ export default function GymPage() {
             </div>
           </div>
         </form>
+      </ModalDialog>
+
+      {/* Modal D: Confirm Finish / Update Workout Session */}
+      <ModalDialog
+        isOpen={isSaveConfirmModalOpen}
+        onClose={() => {
+          if (!isSavingSession) {
+            setIsSaveConfirmModalOpen(false);
+          }
+        }}
+        title={
+          editingSessionId ? "Confirm Session Update" : "Confirm Finish & Save"
+        }
+        description={
+          editingSessionId
+            ? "Review the updated session summary before saving changes to your log."
+            : "Review your workout summary before saving and ending this session."
+        }
+      >
+        <div className="space-y-4">
+          <div className="rounded-md border border-[var(--border-default)] bg-[var(--bg-muted)] p-3 space-y-3">
+            <div>
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                Workout
+              </div>
+              <div className="text-base font-extrabold text-[var(--text-primary)]">
+                {workoutName.trim() || "Workout Session"}
+              </div>
+              {editingSessionId && workoutStartedAt && (
+                <div className="text-xs font-mono text-[var(--text-secondary)] mt-0.5">
+                  Logged{" "}
+                  {new Date(workoutStartedAt).toLocaleString(undefined, {
+                    timeZone: profile.timezone,
+                  })}
+                </div>
+              )}
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 pt-2 border-t border-[var(--border-default)] tabular-nums">
+              <div>
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                  Duration
+                </div>
+                <div className="text-sm font-mono font-bold text-[var(--text-primary)]">
+                  {editingSessionId
+                    ? `${Math.round((editedDurationSec ?? 0) / 60)} min (${formatClock(elapsedSec)})`
+                    : formatClock(elapsedSec)}
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                  Volume
+                </div>
+                <div className="text-sm font-bold text-[var(--text-primary)]">
+                  {formatDisplayNumber(
+                    formatWeightValue(liveStrengthVolumeKg, weightUnit)
+                  )}{" "}
+                  {weightUnit}
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                  Completed Sets
+                </div>
+                <div className="text-sm font-bold text-[var(--text-primary)]">
+                  {completedSetsCount} / {totalSetsCount} sets
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                  Exercises
+                </div>
+                <div className="text-sm font-bold text-[var(--text-primary)]">
+                  {blocks.length}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {totalSetsCount > completedSetsCount && (
+            <div className="rounded-md border border-[var(--status-warning)] bg-[var(--status-warning-bg)] px-3 py-2 text-xs font-semibold text-[var(--status-warning)]">
+              {totalSetsCount - completedSetsCount} unchecked{" "}
+              {totalSetsCount - completedSetsCount === 1 ? "set" : "sets"} will
+              not be saved.
+            </div>
+          )}
+
+          <div className="flex justify-end gap-2 pt-1">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={isSavingSession}
+              onClick={() => setIsSaveConfirmModalOpen(false)}
+            >
+              <span>Cancel</span>
+            </Button>
+            <Button
+              type="button"
+              variant="primary"
+              disabled={isSavingSession}
+              onClick={() => void confirmAndSaveWorkout()}
+            >
+              <Check className="h-4 w-4" aria-hidden="true" />
+              <span>
+                {isSavingSession
+                  ? "Saving..."
+                  : editingSessionId
+                    ? "Confirm & Update Session"
+                    : "Confirm & Save Workout"}
+              </span>
+            </Button>
+          </div>
+        </div>
       </ModalDialog>
     </div>
   );

@@ -49,7 +49,6 @@ export default function TodayDashboardPage() {
 
   const [isWeightModalOpen, setIsWeightModalOpen] = useState(false);
   const [weightInput, setWeightInput] = useState("");
-  const [bodyFatInput, setBodyFatInput] = useState("");
   const [weightError, setWeightError] = useState<string | null>(null);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
 
@@ -136,14 +135,8 @@ export default function TodayDashboardPage() {
           formatWeightValue(latestBodyMetric.weight_kg, weightUnit)
         )
       );
-      setBodyFatInput(
-        latestBodyMetric.body_fat_pct !== null
-          ? String(latestBodyMetric.body_fat_pct)
-          : ""
-      );
     } else {
       setWeightInput(weightUnit === "lbs" ? "165" : "75");
-      setBodyFatInput("");
     }
     setIsWeightModalOpen(true);
   };
@@ -165,20 +158,9 @@ export default function TodayDashboardPage() {
       return;
     }
 
-    let parsedBf: number | null = null;
-    if (bodyFatInput.trim()) {
-      const n = Number(bodyFatInput);
-      if (!Number.isFinite(n) || n < 2 || n > 75) {
-        setWeightError("Body fat percentage must be between 2% and 75%.");
-        return;
-      }
-      parsedBf = n;
-    }
-
     await addBodyMetric({
       log_date: todayDateStr,
       weight_kg: canonicalKg,
-      body_fat_pct: parsedBf,
     });
 
     setIsWeightModalOpen(false);
@@ -210,7 +192,7 @@ export default function TodayDashboardPage() {
         <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
           <Link
             href="/calories"
-            className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-md bg-[var(--accent-primary)] px-3 py-2 text-xs font-bold text-white hover:bg-[var(--accent-hover)]"
+            className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-md bg-[var(--accent-primary)] px-3 py-2 text-xs font-bold text-white shadow-[var(--shadow-card)] hover:bg-[var(--accent-hover)] hover:shadow-[var(--shadow-card-hover)] active:scale-[0.97] transition-[color,background-color,box-shadow,transform] duration-150"
           >
             <Camera className="h-4 w-4 shrink-0" aria-hidden="true" />
             <span className="sm:hidden">Snap Photo</span>
@@ -219,7 +201,7 @@ export default function TodayDashboardPage() {
 
           <Link
             href="/calories"
-            className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-md border border-[var(--border-strong)] bg-[var(--bg-muted)] px-3 py-2 text-xs font-bold text-[var(--text-primary)] hover:bg-[var(--border-default)]"
+            className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-md border border-[var(--border-strong)] bg-[var(--bg-muted)] px-3 py-2 text-xs font-bold text-[var(--text-primary)] hover:bg-[var(--border-default)] active:scale-[0.97] transition-[color,background-color,transform] duration-150"
           >
             <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
             <span>Log Food</span>
@@ -227,7 +209,7 @@ export default function TodayDashboardPage() {
 
           <Link
             href="/gym"
-            className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-md border border-[var(--border-strong)] bg-[var(--bg-muted)] px-3 py-2 text-xs font-bold text-[var(--text-primary)] hover:bg-[var(--border-default)]"
+            className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-md border border-[var(--border-strong)] bg-[var(--bg-muted)] px-3 py-2 text-xs font-bold text-[var(--text-primary)] hover:bg-[var(--border-default)] active:scale-[0.97] transition-[color,background-color,transform] duration-150"
           >
             <Dumbbell className="h-4 w-4 shrink-0" aria-hidden="true" />
             <span>Start Workout</span>
@@ -244,7 +226,7 @@ export default function TodayDashboardPage() {
       {savedNotice && (
         <div
           role="status"
-          className="rounded-md border border-[var(--status-success)] bg-[var(--status-success-bg)] p-3 text-xs font-medium text-[var(--status-success)] flex items-center justify-between gap-2"
+          className="animate-banner-in rounded-md border border-[var(--status-success)] bg-[var(--status-success-bg)] p-3 text-xs font-medium text-[var(--status-success)] flex items-center justify-between gap-2"
         >
           <span className="inline-flex items-center gap-2">
             <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -262,7 +244,7 @@ export default function TodayDashboardPage() {
 
       {/* Primary Focal Point: Fixed Daily Calorie Budget */}
       <Card className="space-y-4 border-[var(--border-strong)]">
-        <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2.5 sm:gap-4">
           <div>
             <p className="text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)]">
               Remaining Fixed Daily Food Budget
@@ -286,7 +268,7 @@ export default function TodayDashboardPage() {
             </p>
           </div>
 
-          <div className="flex flex-col items-end gap-1.5">
+          <div className="flex flex-wrap sm:flex-col items-center sm:items-end gap-1.5">
             {remainingKcal >= 0 ? (
               <StatusTag tone="success">Within Daily Budget</StatusTag>
             ) : (
@@ -587,34 +569,19 @@ export default function TodayDashboardPage() {
             </p>
           )}
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <Label htmlFor="quick-body-weight">
-                Body Weight ({weightUnit})
-              </Label>
-              <Input
-                id="quick-body-weight"
-                type="number"
-                step="0.1"
-                className="tabular-nums"
-                value={weightInput}
-                onChange={(e) => setWeightInput(e.target.value)}
-                required
-              />
-            </div>
-
-            <div>
-              <Label htmlFor="quick-body-fat">Body Fat % (Optional)</Label>
-              <Input
-                id="quick-body-fat"
-                type="number"
-                step="0.1"
-                placeholder="e.g., 15.5"
-                className="tabular-nums"
-                value={bodyFatInput}
-                onChange={(e) => setBodyFatInput(e.target.value)}
-              />
-            </div>
+          <div>
+            <Label htmlFor="quick-body-weight">
+              Body Weight ({weightUnit})
+            </Label>
+            <Input
+              id="quick-body-weight"
+              type="number"
+              step="0.1"
+              className="tabular-nums"
+              value={weightInput}
+              onChange={(e) => setWeightInput(e.target.value)}
+              required
+            />
           </div>
 
           <div className="flex justify-end gap-2 pt-2">

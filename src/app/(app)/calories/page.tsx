@@ -268,7 +268,7 @@ export default function CaloriesPage() {
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             variant="outline"
             size="sm"
@@ -278,7 +278,7 @@ export default function CaloriesPage() {
             <ChevronLeft className="h-4 w-4" aria-hidden="true" />
             <span>Prev</span>
           </Button>
-          <div className="min-w-[140px] text-center rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-2 text-xs font-bold tabular-nums">
+          <div className="min-w-[140px] min-h-[44px] flex flex-col justify-center text-center rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-bold tabular-nums">
             <div>{formatReadableLocalDate(selectedDate)}</div>
             <div className="text-[11px] font-mono text-[var(--text-secondary)]">
               {selectedDate === todayDateStr ? "Today" : selectedDate}
@@ -309,7 +309,7 @@ export default function CaloriesPage() {
       {scanBanner && (
         <div
           role={scanBanner.tone === "error" ? "alert" : "status"}
-          className={`rounded-md border p-3 text-xs sm:text-sm font-medium flex items-start justify-between gap-3 ${
+          className={`animate-banner-in rounded-md border p-3 text-xs sm:text-sm font-medium flex items-start justify-between gap-3 ${
             scanBanner.tone === "error"
               ? "border-[var(--status-danger)] bg-[var(--status-danger-bg)] text-[var(--status-danger)]"
               : scanBanner.tone === "success"
@@ -367,7 +367,7 @@ export default function CaloriesPage() {
 
         <div className="h-3 w-full rounded bg-[var(--bg-muted)] overflow-hidden border border-[var(--border-default)]">
           <div
-            className="h-full bg-[var(--accent-primary)] transition-all"
+            className="progress-fill h-full bg-[var(--accent-primary)]"
             style={{
               width: `${Math.min(
                 100,
@@ -377,42 +377,53 @@ export default function CaloriesPage() {
           />
         </div>
 
-        <div className="grid grid-cols-3 gap-3 pt-2">
-          <div className="rounded-md border border-[var(--border-default)] bg-[var(--bg-muted)] p-3 tabular-nums">
-            <div className="text-xs font-semibold text-[var(--text-secondary)]">
-              Protein
-            </div>
-            <div className="mt-1 text-base font-bold text-[var(--text-primary)]">
-              {totalProtein.toFixed(1)}g{" "}
-              <span className="text-xs font-normal text-[var(--text-secondary)]">
-                / {profile.protein_target_g}g
-              </span>
-            </div>
-          </div>
-
-          <div className="rounded-md border border-[var(--border-default)] bg-[var(--bg-muted)] p-3 tabular-nums">
-            <div className="text-xs font-semibold text-[var(--text-secondary)]">
-              Carbs
-            </div>
-            <div className="mt-1 text-base font-bold text-[var(--text-primary)]">
-              {totalCarbs.toFixed(1)}g{" "}
-              <span className="text-xs font-normal text-[var(--text-secondary)]">
-                / {profile.carbs_target_g}g
-              </span>
-            </div>
-          </div>
-
-          <div className="rounded-md border border-[var(--border-default)] bg-[var(--bg-muted)] p-3 tabular-nums">
-            <div className="text-xs font-semibold text-[var(--text-secondary)]">
-              Fat
-            </div>
-            <div className="mt-1 text-base font-bold text-[var(--text-primary)]">
-              {totalFat.toFixed(1)}g{" "}
-              <span className="text-xs font-normal text-[var(--text-secondary)]">
-                / {profile.fat_target_g}g
-              </span>
-            </div>
-          </div>
+        <div className="grid grid-cols-3 gap-2 sm:gap-3 pt-1">
+          {[
+            {
+              label: "Protein",
+              current: totalProtein,
+              target: profile.protein_target_g,
+            },
+            {
+              label: "Carbs",
+              current: totalCarbs,
+              target: profile.carbs_target_g,
+            },
+            {
+              label: "Fat",
+              current: totalFat,
+              target: profile.fat_target_g,
+            },
+          ].map((macro) => {
+            const pct =
+              macro.target > 0
+                ? Math.min(100, Math.round((macro.current / macro.target) * 100))
+                : 0;
+            return (
+              <div
+                key={macro.label}
+                className="rounded-md border border-[var(--border-default)] bg-[var(--bg-muted)] p-2 sm:p-3 space-y-1.5 sm:space-y-2 tabular-nums"
+              >
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between text-[11px] sm:text-xs gap-0.5">
+                  <span className="font-semibold text-[var(--text-secondary)]">
+                    {macro.label}
+                  </span>
+                  <span className="text-[var(--text-secondary)]">
+                    <strong className="text-[var(--text-primary)]">
+                      {macro.current.toFixed(1)}g
+                    </strong>{" "}
+                    / {macro.target}g
+                  </span>
+                </div>
+                <div className="h-2 w-full rounded bg-[var(--bg-surface)] overflow-hidden border border-[var(--border-default)]">
+                  <div
+                    className="progress-fill h-full bg-[var(--accent-primary)]"
+                    style={{ width: `${pct}%`, animationDelay: "120ms" }}
+                  />
+                </div>
+              </div>
+            );
+          })}
         </div>
       </Card>
 

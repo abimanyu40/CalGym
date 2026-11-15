@@ -10,6 +10,15 @@ import React, {
   useState,
 } from "react";
 import { useCalGym } from "@/lib/store";
+import {
+  formatDisplayNumber,
+  formatDistanceValue,
+  formatWeightValue,
+  getPairedDistanceUnit,
+  resolveCanonicalDistanceKm,
+  resolveCanonicalWeightKg,
+  type WeightUnit,
+} from "@/lib/units";
 
 export interface DraftSetRow {
   id: string;
@@ -37,14 +46,18 @@ interface PersistedWorkout {
   active: boolean;
   editingSessionId: string | null;
   activeTemplateId: string | null;
+  draftUnit?: WeightUnit;
   workoutName: string;
   workoutStartedAt: string;
+  // Frozen/editable logged duration in seconds when editing a completed session.
+  editedDurationSec: number | null;
   workoutNotes: string;
   blocks: DraftExerciseBlock[];
-  // Rest timer is stored as an absolute end time so it stays correct while
-  // the tab is throttled, backgrounded, or closed.
+  // Rest timer uses an absolute end timestamp so it stays exact across
+  // tab switches, throttling, and closing/reopening the app.
   restEndsAt: number | null;
   restPausedSec: number;
+  restDurationSec: number;
 }
 
 type SetState<T> = React.Dispatch<React.SetStateAction<T>>;
@@ -56,12 +69,14 @@ interface ActiveWorkoutContextValue {
   activeTemplateId: string | null;
   workoutName: string;
   workoutStartedAt: string;
+  editedDurationSec: number | null;
   workoutNotes: string;
   blocks: DraftExerciseBlock[];
   setEditingSessionId: SetState<string | null>;
   setActiveTemplateId: SetState<string | null>;
   setWorkoutName: SetState<string>;
   setWorkoutStartedAt: SetState<string>;
+  setEditedDurationSec: SetState<number | null>;
   setWorkoutNotes: SetState<string>;
   setBlocks: SetState<DraftExerciseBlock[]>;
   /** Marks the workout active. Pass a start time to keep an existing one (edit mode). */
@@ -77,16 +92,22 @@ interface ActiveWorkoutContextValue {
   resetRest: () => void;
 }
 
+const ONGOING_NOTIFICATION_TAG = "calgym-workout-active";
+const REST_DONE_NOTIFICATION_TAG = "calgym-rest";
+const NOTIFICATION_ICON = "/icons/icon-192x192.png";
+
 const EMPTY: PersistedWorkout = {
   active: false,
   editingSessionId: null,
   activeTemplateId: null,
   workoutName: "Workout Session",
   workoutStartedAt: "",
+  editedDurationSec: null,
   workoutNotes: "",
   blocks: [],
   restEndsAt: null,
   restPausedSec: 0,
+  restDurationSec: 0,
 };
 
 const ActiveWorkoutContext = createContext<ActiveWorkoutContextValue | null>(
@@ -103,16 +124,63 @@ function resolveUpdate<T>(action: React.SetStateAction<T>, prev: T): T {
     : action;
 }
 
-async function notifyRestDone(): Promise<void> {
+export function buildActiveWorkoutNotification(params: {
+  workoutName: string;
+  elapsedSec: number;
+  restRemainingSec: number;
+  restRunning: boolean;
+}): { title: string; body: string } {
+  const title = params.workoutName.trim() || "Active Workout";
+  const durationLabel = `Duration: ${formatClock(params.elapsedSec)}`;
+  let restLabel = "Rest: Ready";
+  if (params.restRunning && params.restRemainingSec > 0) {
+    restLabel = `Rest: ${formatClock(params.restRemainingSec)}`;
+  } else if (params.restRemainingSec > 0) {
+    restLabel = `Rest: ${formatClock(params.restRemainingSec)} (Paused)`;
+  }
+  return {
+    title,
+    body: `${durationLabel} | ${restLabel}`,
+  };
+}
+
+export function buildRestDoneNotification(params: {
+  workoutActive: boolean;
+  workoutName: string;
+  elapsedSec: number;
+  restDurationSec: number;
+}): { title: string; body: string } {
+  const workoutLabel = params.workoutName.trim() || "Workout";
+  const title = params.workoutActive
+    ? `Rest finished (${workoutLabel})`
+    : "Rest finished";
+  const restPart =
+    params.restDurationSec > 0
+      ? `Rest: ${formatClock(params.restDurationSec)} done`
+      : "Rest done";
+  const body = params.workoutActive
+    ? `Duration: ${formatClock(params.elapsedSec)} | ${restPart}. Time for your next set.`
+    : `${restPart}. Time for your next set.`;
+  return { title, body };
+}
+
+function requestNotificationPermission(): void {
+  if (
+    typeof window === "undefined" ||
+    !("Notification" in window) ||
+    Notification.permission !== "default"
+  ) {
+    return;
+  }
+  void Notification.requestPermission().catch(() => {});
+}
+
+async function showAppNotification(
+  title: string,
+  options: NotificationOptions
+): Promise<void> {
   if (typeof window === "undefined" || !("Notification" in window)) return;
   if (Notification.permission !== "granted") return;
-  if (document.visibilityState === "visible") return;
-  const title = "Rest finished";
-  const options: NotificationOptions = {
-    body: "Time for your next set.",
-    icon: "/icons/icon-192x192.png",
-    tag: "calgym-rest",
-  };
   try {
     // Android Chrome only allows notifications through a service worker.
     const reg = await navigator.serviceWorker?.getRegistration();
@@ -126,6 +194,17 @@ async function notifyRestDone(): Promise<void> {
   }
 }
 
+async function closeOngoingWorkoutNotification(): Promise<void> {
+  if (typeof navigator === "undefined" || !navigator.serviceWorker) return;
+  try {
+    const reg = await navigator.serviceWorker.getRegistration();
+    const list = await reg?.getNotifications({ tag: ONGOING_NOTIFICATION_TAG });
+    list?.forEach((n) => n.close());
+  } catch {
+    // Best-effort cleanup.
+  }
+}
+
 export function ActiveWorkoutProvider({
   children,
 }: {
@@ -133,50 +212,92 @@ export function ActiveWorkoutProvider({
 }) {
   const { isReady, profile } = useCalGym();
   const userId = profile.id;
+  const activeKey = isReady && userId ? storageKey(userId) : null;
 
   const [state, setState] = useState<PersistedWorkout>(EMPTY);
-  const [hydrated, setHydrated] = useState(false);
+  const [hydratedKey, setHydratedKey] = useState<string | null>(null);
+  const hydrated = Boolean(activeKey && hydratedKey === activeKey);
   const [now, setNow] = useState(() => Date.now());
+  const [isHidden, setIsHidden] = useState(
+    () => typeof document !== "undefined" && document.visibilityState !== "visible"
+  );
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const hydratedKeyRef = useRef<string | null>(null);
+  const dismissedOngoingRef = useRef(false);
+  const weightUnitRef = useRef<WeightUnit>(profile.weight_unit);
+  weightUnitRef.current = profile.weight_unit;
 
   // Restore the draft for the signed-in user once the store is ready.
   useEffect(() => {
-    if (!isReady || !userId) return;
-    const key = storageKey(userId);
-    if (hydratedKeyRef.current === key) return;
-    hydratedKeyRef.current = key;
+    if (!activeKey) {
+      hydratedKeyRef.current = null;
+      setHydratedKey(null);
+      setState(EMPTY);
+      return;
+    }
+    if (hydratedKeyRef.current === activeKey) return;
+    hydratedKeyRef.current = activeKey;
     try {
-      const raw = window.localStorage.getItem(key);
+      const raw = window.localStorage.getItem(activeKey);
       const parsed = raw ? (JSON.parse(raw) as Partial<PersistedWorkout>) : null;
       setState(
         parsed && Array.isArray(parsed.blocks)
-          ? { ...EMPTY, ...parsed }
+          ? {
+              ...EMPTY,
+              ...parsed,
+              draftUnit: parsed.draftUnit ?? weightUnitRef.current,
+            }
           : EMPTY
       );
     } catch {
       setState(EMPTY);
     }
-    setHydrated(true);
-  }, [isReady, userId]);
+    setHydratedKey(activeKey);
+  }, [activeKey]);
+
+  // Convert open workout draft inputs whenever the user switches kg <-> lbs.
+  useEffect(() => {
+    if (!hydrated) return;
+    const nextUnit = profile.weight_unit;
+    setState((prev) => {
+      if (prev.draftUnit === nextUnit) return prev;
+      if (!prev.active || !prev.draftUnit || prev.blocks.length === 0) {
+        return { ...prev, draftUnit: nextUnit };
+      }
+      return {
+        ...prev,
+        blocks: convertDraftBlocksUnit(prev.blocks, prev.draftUnit, nextUnit),
+        draftUnit: nextUnit,
+      };
+    });
+  }, [hydrated, profile.weight_unit]);
 
   useEffect(() => {
-    if (!hydrated || !userId) return;
-    const key = storageKey(userId);
+    if (!hydrated || !activeKey) return;
     try {
       if (state.active || state.restEndsAt || state.restPausedSec > 0) {
-        window.localStorage.setItem(key, JSON.stringify(state));
+        window.localStorage.setItem(activeKey, JSON.stringify(state));
       } else {
-        window.localStorage.removeItem(key);
+        window.localStorage.removeItem(activeKey);
       }
     } catch {
       // Storage full or blocked: the workout still works in memory.
     }
-  }, [state, hydrated, userId]);
+  }, [state, hydrated, activeKey]);
 
   useEffect(() => {
     if (!("serviceWorker" in navigator)) return;
     navigator.serviceWorker.register("/sw.js").catch(() => {});
+
+    const onSwMessage = (event: MessageEvent) => {
+      if (event.data?.type === "WORKOUT_NOTIFICATION_DISMISSED") {
+        dismissedOngoingRef.current = true;
+      }
+    };
+    navigator.serviceWorker.addEventListener("message", onSwMessage);
+    return () => {
+      navigator.serviceWorker.removeEventListener("message", onSwMessage);
+    };
   }, []);
 
   const restRunning = state.restEndsAt !== null;
@@ -184,24 +305,82 @@ export function ActiveWorkoutProvider({
     ? Math.max(0, Math.ceil(((state.restEndsAt as number) - now) / 1000))
     : state.restPausedSec;
 
-  // One shared clock drives the elapsed time and the rest countdown.
-  const needsClock = state.active || restRunning;
+  const isLiveWorkout = state.active && state.editingSessionId === null;
+  const elapsedSec = !state.active
+    ? 0
+    : state.editingSessionId !== null
+      ? Math.max(0, state.editedDurationSec ?? 0)
+      : state.workoutStartedAt
+        ? Math.max(
+            0,
+            Math.floor((now - new Date(state.workoutStartedAt).getTime()) / 1000)
+          )
+        : 0;
+
+  // One shared clock drives the live elapsed timer and the rest countdown.
+  const needsClock = isLiveWorkout || restRunning;
   useEffect(() => {
-    if (!needsClock) return;
+    const syncVisibility = () => {
+      const hidden = document.visibilityState !== "visible";
+      setIsHidden(hidden);
+      setNow(Date.now());
+      if (!hidden) {
+        dismissedOngoingRef.current = false;
+        void closeOngoingWorkoutNotification();
+      }
+    };
+    document.addEventListener("visibilitychange", syncVisibility);
+    if (!needsClock) {
+      return () => document.removeEventListener("visibilitychange", syncVisibility);
+    }
     setNow(Date.now());
     const id = setInterval(() => setNow(Date.now()), 1000);
-    const onVisible = () => setNow(Date.now());
-    document.addEventListener("visibilitychange", onVisible);
     return () => {
       clearInterval(id);
-      document.removeEventListener("visibilitychange", onVisible);
+      document.removeEventListener("visibilitychange", syncVisibility);
     };
   }, [needsClock]);
 
-  // Rest finished: play the chime and notify if the app is in the background.
+  // Keep the background workout notification updated in place for live sessions.
+  useEffect(() => {
+    if (!isLiveWorkout) {
+      void closeOngoingWorkoutNotification();
+      return;
+    }
+    if (!isHidden) return;
+    if (dismissedOngoingRef.current) return;
+
+    const { title, body } = buildActiveWorkoutNotification({
+      workoutName: state.workoutName,
+      elapsedSec,
+      restRemainingSec,
+      restRunning,
+    });
+    void showAppNotification(title, {
+      body,
+      icon: NOTIFICATION_ICON,
+      tag: ONGOING_NOTIFICATION_TAG,
+      silent: true,
+    });
+  }, [
+    isLiveWorkout,
+    state.workoutName,
+    isHidden,
+    elapsedSec,
+    restRemainingSec,
+    restRunning,
+  ]);
+
+  // Rest finished: play the chime and show alert with workout duration & rest time.
   useEffect(() => {
     if (!restRunning || (state.restEndsAt as number) > now) return;
-    setState((prev) => ({ ...prev, restEndsAt: null, restPausedSec: 0 }));
+    const finishedRestDuration = state.restDurationSec;
+    setState((prev) => ({
+      ...prev,
+      restEndsAt: null,
+      restPausedSec: 0,
+      restDurationSec: 0,
+    }));
     try {
       const el = audioRef.current;
       if (el) {
@@ -211,8 +390,28 @@ export function ActiveWorkoutProvider({
     } catch {
       // Audio is best-effort.
     }
-    void notifyRestDone();
-  }, [restRunning, state.restEndsAt, now]);
+    if (typeof document !== "undefined" && document.visibilityState !== "visible") {
+      const { title, body } = buildRestDoneNotification({
+        workoutActive: state.active,
+        workoutName: state.workoutName,
+        elapsedSec,
+        restDurationSec: finishedRestDuration,
+      });
+      void showAppNotification(title, {
+        body,
+        icon: NOTIFICATION_ICON,
+        tag: REST_DONE_NOTIFICATION_TAG,
+      });
+    }
+  }, [
+    restRunning,
+    state.restEndsAt,
+    state.restDurationSec,
+    state.active,
+    state.workoutName,
+    elapsedSec,
+    now,
+  ]);
 
   const makeSetter = useCallback(
     <K extends keyof PersistedWorkout>(key: K): SetState<PersistedWorkout[K]> =>
@@ -230,6 +429,7 @@ export function ActiveWorkoutProvider({
       setActiveTemplateId: makeSetter("activeTemplateId"),
       setWorkoutName: makeSetter("workoutName"),
       setWorkoutStartedAt: makeSetter("workoutStartedAt"),
+      setEditedDurationSec: makeSetter("editedDurationSec"),
       setWorkoutNotes: makeSetter("workoutNotes"),
       setBlocks: makeSetter("blocks"),
     }),
@@ -238,10 +438,14 @@ export function ActiveWorkoutProvider({
 
   const startWorkout = useCallback(
     (init?: Partial<Omit<PersistedWorkout, "active">>) => {
+      dismissedOngoingRef.current = false;
+      requestNotificationPermission();
       setState((prev) => ({
         ...EMPTY,
+        draftUnit: weightUnitRef.current,
         restEndsAt: prev.restEndsAt,
         restPausedSec: prev.restPausedSec,
+        restDurationSec: prev.restDurationSec,
         workoutStartedAt: new Date().toISOString(),
         ...init,
         active: true,
@@ -251,7 +455,11 @@ export function ActiveWorkoutProvider({
     []
   );
 
-  const endWorkout = useCallback(() => setState(EMPTY), []);
+  const endWorkout = useCallback(() => {
+    dismissedOngoingRef.current = false;
+    void closeOngoingWorkoutNotification();
+    setState(EMPTY);
+  }, []);
 
   const ensureAudio = () => {
     // Created inside a tap so mobile browsers allow playback later.
@@ -263,19 +471,15 @@ export function ActiveWorkoutProvider({
 
   const startRest = useCallback((seconds: number) => {
     ensureAudio();
-    if (
-      typeof window !== "undefined" &&
-      "Notification" in window &&
-      Notification.permission === "default"
-    ) {
-      void Notification.requestPermission().catch(() => {});
-    }
+    dismissedOngoingRef.current = false;
+    requestNotificationPermission();
     const t = Date.now();
     setNow(t);
     setState((prev) => ({
       ...prev,
       restEndsAt: t + seconds * 1000,
       restPausedSec: 0,
+      restDurationSec: seconds,
     }));
   }, []);
 
@@ -298,27 +502,30 @@ export function ActiveWorkoutProvider({
 
   const adjustRest = useCallback((deltaSec: number) => {
     setState((prev) => {
+      const nextDuration = Math.max(0, prev.restDurationSec + deltaSec);
       if (prev.restEndsAt !== null) {
         return {
           ...prev,
           restEndsAt: Math.max(Date.now(), prev.restEndsAt + deltaSec * 1000),
+          restDurationSec: nextDuration,
         };
       }
-      return { ...prev, restPausedSec: Math.max(0, prev.restPausedSec + deltaSec) };
+      return {
+        ...prev,
+        restPausedSec: Math.max(0, prev.restPausedSec + deltaSec),
+        restDurationSec: nextDuration,
+      };
     });
   }, []);
 
   const resetRest = useCallback(() => {
-    setState((prev) => ({ ...prev, restEndsAt: null, restPausedSec: 0 }));
+    setState((prev) => ({
+      ...prev,
+      restEndsAt: null,
+      restPausedSec: 0,
+      restDurationSec: 0,
+    }));
   }, []);
-
-  const elapsedSec =
-    state.active && state.workoutStartedAt
-      ? Math.max(
-          0,
-          Math.floor((now - new Date(state.workoutStartedAt).getTime()) / 1000)
-        )
-      : 0;
 
   const value: ActiveWorkoutContextValue = {
     hydrated,
@@ -327,6 +534,7 @@ export function ActiveWorkoutProvider({
     activeTemplateId: state.activeTemplateId,
     workoutName: state.workoutName,
     workoutStartedAt: state.workoutStartedAt,
+    editedDurationSec: state.editedDurationSec,
     workoutNotes: state.workoutNotes,
     blocks: state.blocks,
     ...setters,
@@ -356,6 +564,33 @@ export function useActiveWorkout(): ActiveWorkoutContextValue {
   return ctx;
 }
 
+/** Computes whole seconds between logged session timestamps, falling back to 0. */
+export function getLoggedDurationSec(
+  startedAt: string,
+  endedAt: string | null | undefined
+): number {
+  if (!endedAt) return 0;
+  const startMs = Date.parse(startedAt);
+  const endMs = Date.parse(endedAt);
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) {
+    return 0;
+  }
+  return Math.max(0, Math.round((endMs - startMs) / 1000));
+}
+
+/** Shifts startedAt forward by durationSec so session sorting and history remain consistent. */
+export function computeEndedAtFromDurationSec(
+  startedAt: string,
+  durationSec: number
+): string {
+  const startMs = Date.parse(startedAt);
+  if (!Number.isFinite(startMs)) {
+    return new Date().toISOString();
+  }
+  const safeSec = Math.max(0, Math.round(durationSec));
+  return new Date(startMs + safeSec * 1000).toISOString();
+}
+
 export function formatClock(totalSec: number): string {
   const h = Math.floor(totalSec / 3600);
   const m = Math.floor((totalSec % 3600) / 60);
@@ -363,4 +598,56 @@ export function formatClock(totalSec: number): string {
   const mm = String(m).padStart(2, "0");
   const ss = String(s).padStart(2, "0");
   return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+}
+
+/** Converts open workout draft weight and distance inputs when the user switches units. */
+export function convertDraftBlocksUnit(
+  blocks: DraftExerciseBlock[],
+  fromUnit: WeightUnit,
+  toUnit: WeightUnit
+): DraftExerciseBlock[] {
+  if (fromUnit === toUnit) return blocks;
+  const fromDistUnit = getPairedDistanceUnit(fromUnit);
+  const toDistUnit = getPairedDistanceUnit(toUnit);
+  return blocks.map((block) => ({
+    ...block,
+    sets: block.sets.map((s) => {
+      let next = s;
+      if (s.weight_input.trim() !== "") {
+        const canonicalKg = resolveCanonicalWeightKg({
+          originalWeightKg: s.original_weight_kg,
+          originalDisplayInput: s.original_weight_display,
+          currentInput: s.weight_input,
+          unit: fromUnit,
+        });
+        const nextWeightDisplay = formatDisplayNumber(
+          formatWeightValue(canonicalKg, toUnit)
+        );
+        next = {
+          ...next,
+          original_weight_kg: canonicalKg,
+          original_weight_display: nextWeightDisplay,
+          weight_input: nextWeightDisplay,
+        };
+      }
+      if (s.distance_input.trim() !== "") {
+        const canonicalKm = resolveCanonicalDistanceKm({
+          originalDistanceKm: s.original_distance_km,
+          originalDisplayInput: s.original_distance_display,
+          currentInput: s.distance_input,
+          unit: fromDistUnit,
+        });
+        const nextDistDisplay = formatDisplayNumber(
+          formatDistanceValue(canonicalKm, toDistUnit)
+        );
+        next = {
+          ...next,
+          original_distance_km: canonicalKm,
+          original_distance_display: nextDistDisplay,
+          distance_input: nextDistDisplay,
+        };
+      }
+      return next;
+    }),
+  }));
 }

@@ -12,7 +12,6 @@ import {
   Select,
 } from "@/components/ui/primitives";
 import type { MealType } from "@/lib/store";
-import { estimateFoodFromLocalDictionary } from "@/lib/ai/provider";
 import {
   FoodLogInputSchema,
   type FoodLogInput,
@@ -30,8 +29,12 @@ export const MEAL_SLOTS: Array<{ key: MealType; title: string }> = [
   { key: "snack", title: "Snacks" },
 ];
 
-async function lookupFoodNutrition(rawName: string) {
-  let estimate = estimateFoodFromLocalDictionary(rawName);
+async function lookupFoodNutrition(rawName: string): Promise<{
+  calories_kcal: number;
+  protein_g: number;
+  carbs_g: number;
+  fat_g: number;
+} | null> {
   try {
     const res = await fetch("/api/ai/estimate-food", {
       method: "POST",
@@ -47,14 +50,12 @@ async function lookupFoodNutrition(rawName: string) {
           fat_g: number;
         };
       };
-      if (data.estimate) {
-        estimate = { ...data.estimate, source: "ai" };
-      }
+      return data.estimate ?? null;
     }
   } catch {
-    // Offline or network error: use local dictionary estimate
+    // Offline or network error
   }
-  return estimate;
+  return null;
 }
 
 export interface AiReviewModalProps {
@@ -330,6 +331,12 @@ export function ManualFoodModal({
 
     try {
       const estimate = await lookupFoodNutrition(rawName);
+      if (!estimate) {
+        setCalcHint(
+          "Could not reach nutrition lookup while offline or rate-limited. Enter values manually."
+        );
+        return;
+      }
 
       manualForm.setValue("calories_kcal", estimate.calories_kcal, {
         shouldValidate: true,
@@ -589,6 +596,14 @@ export function SavedFoodModal({
     setIsCalculatingSaved(true);
     try {
       const estimate = await lookupFoodNutrition(rawName);
+      if (!estimate) {
+        savedFoodForm.setError("name", {
+          type: "manual",
+          message:
+            "Could not reach nutrition lookup while offline or rate-limited. Enter values manually.",
+        });
+        return;
+      }
 
       savedFoodForm.setValue("calories_kcal", estimate.calories_kcal, {
         shouldValidate: true,

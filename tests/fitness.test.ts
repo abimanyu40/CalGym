@@ -1,8 +1,10 @@
 import { describe, it, expect } from "vitest";
 import {
+  buildLastExerciseSetsMap,
   calculateEpley1RM,
   calculateSessionStrengthVolumeKg,
   evaluateStrengthPRs,
+  getCarryoverSetForIndex,
 } from "@/lib/fitness";
 
 describe("fitness module (Epley 1RM, volume, and strength-only PR detection)", () => {
@@ -89,5 +91,101 @@ describe("fitness module (Epley 1RM, volume, and strength-only PR detection)", (
     expect(evaluated.find((s) => s.id === "set-2")?.is_pr).toBe(false);
     expect(evaluated.find((s) => s.id === "set-3")?.is_pr).toBe(true);
     expect(evaluated.find((s) => s.id === "set-4")?.is_pr).toBe(false);
+  });
+
+  it("picks completed sets from the newest workout session and carries them over per set", () => {
+    const sessions = [
+      {
+        id: "older-session",
+        name: "Push Day A",
+        started_at: "2026-11-14T10:00:00.000Z",
+        ended_at: "2026-11-14T10:45:00.000Z",
+        sets: [
+          {
+            exercise_id: "bench",
+            set_number: 1,
+            weight_kg: 40,
+            reps: 10,
+            duration_min: null,
+            distance_km: null,
+            completed: true,
+          },
+          {
+            exercise_id: "squat",
+            set_number: 1,
+            weight_kg: 80,
+            reps: 8,
+            duration_min: null,
+            distance_km: null,
+            completed: true,
+          },
+        ],
+      },
+      {
+        id: "latest-session",
+        name: "Push Day B",
+        started_at: "2026-11-15T10:00:00+00:00",
+        ended_at: "2026-11-15T10:50:00+00:00",
+        sets: [
+          // Intentionally out-of-order set_number to verify sorting
+          {
+            exercise_id: "bench",
+            set_number: 2,
+            weight_kg: 45,
+            reps: 8,
+            duration_min: null,
+            distance_km: null,
+            completed: true,
+          },
+          {
+            exercise_id: "bench",
+            set_number: 1,
+            weight_kg: 42.5,
+            reps: 10,
+            duration_min: null,
+            distance_km: null,
+            completed: true,
+          },
+          {
+            exercise_id: "bench",
+            set_number: 3,
+            weight_kg: 999,
+            reps: 99,
+            duration_min: null,
+            distance_km: null,
+            completed: false,
+          },
+          {
+            exercise_id: "pushup",
+            set_number: 1,
+            weight_kg: 0,
+            reps: 20,
+            duration_min: null,
+            distance_km: null,
+            completed: true,
+          },
+        ],
+      },
+    ];
+
+    const map = buildLastExerciseSetsMap(sessions);
+
+    const bench = map.get("bench");
+    expect(bench?.session_name).toBe("Push Day B");
+    expect(bench?.sets.length).toBe(2);
+    expect(getCarryoverSetForIndex(bench, 0)?.weight_kg).toBe(42.5);
+    expect(getCarryoverSetForIndex(bench, 0)?.reps).toBe(10);
+    expect(getCarryoverSetForIndex(bench, 1)?.weight_kg).toBe(45);
+    expect(getCarryoverSetForIndex(bench, 1)?.reps).toBe(8);
+    // Extra sets fall back to the final completed set
+    expect(getCarryoverSetForIndex(bench, 2)?.weight_kg).toBe(45);
+
+    // Bodyweight 0 kg stays 0 and Squat still resolves from the older session
+    expect(getCarryoverSetForIndex(map.get("pushup"), 0)?.weight_kg).toBe(0);
+    expect(getCarryoverSetForIndex(map.get("squat"), 0)?.weight_kg).toBe(80);
+
+    // Editing latest-session ignores it so reference comes from prior history
+    const editedMap = buildLastExerciseSetsMap(sessions, "latest-session");
+    expect(getCarryoverSetForIndex(editedMap.get("bench"), 0)?.weight_kg).toBe(40);
   });
 });

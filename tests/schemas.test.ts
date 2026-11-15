@@ -4,6 +4,7 @@ import {
   FoodLogInputSchema,
   AIMealAnalysisResponseSchema,
   WorkoutSetInputSchema,
+  BodyMetricInputSchema,
 } from "@/lib/schemas";
 
 describe("schemas module (Zod validation for forms and AI vision output)", () => {
@@ -77,5 +78,25 @@ describe("schemas module (Zod validation for forms and AI vision output)", () =>
       completed: true,
     });
     expect(cardioValid.success).toBe(true);
+  });
+
+  it("validates BodyMetricInputSchema with weight only (no body fat percentage)", () => {
+    const valid = BodyMetricInputSchema.safeParse({
+      log_date: "2026-11-15",
+      weight_display: 74.5,
+    });
+    expect(valid.success).toBe(true);
+    if (valid.success) {
+      expect(valid.data).toEqual({
+        log_date: "2026-11-15",
+        weight_display: 74.5,
+      });
+    }
+
+    const invalid = BodyMetricInputSchema.safeParse({
+      log_date: "2026-11-15",
+      weight_display: 0,
+    });
+    expect(invalid.success).toBe(false);
   });
 });

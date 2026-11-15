@@ -137,6 +137,16 @@ html.dark {
   to { opacity: 1; transform: none; }
 }
 
+@keyframes banner-in {
+  from { opacity: 0; transform: translateY(-6px); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes item-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+
 @keyframes grow-x {
   from { transform: scaleX(0); }
   to { transform: scaleX(1); }
@@ -144,15 +154,17 @@ html.dark {
 
 /* Page enter: each top-level section of a page fades up in sequence */
 .page-enter > * > * {
-  animation: fade-up 420ms var(--ease-out) both;
+  animation: fade-up 340ms var(--ease-out) both;
 }
-.page-enter > * > *:nth-child(2) { animation-delay: 50ms; }
-.page-enter > * > *:nth-child(3) { animation-delay: 100ms; }
-.page-enter > * > *:nth-child(4) { animation-delay: 150ms; }
-.page-enter > * > *:nth-child(5) { animation-delay: 200ms; }
-.page-enter > * > *:nth-child(n + 6) { animation-delay: 250ms; }
+.page-enter > * > *:nth-child(2) { animation-delay: 40ms; }
+.page-enter > * > *:nth-child(3) { animation-delay: 80ms; }
+.page-enter > * > *:nth-child(4) { animation-delay: 120ms; }
+.page-enter > * > *:nth-child(5) { animation-delay: 160ms; }
+.page-enter > * > *:nth-child(n + 6) { animation-delay: 200ms; }
 
 .animate-fade-in { animation: fade-in 200ms ease-out both; }
+.animate-banner-in { animation: banner-in 260ms var(--ease-out) both; }
+.animate-item-in { animation: item-in 280ms var(--ease-out) both; }
 .animate-sheet-up { animation: sheet-up 300ms var(--ease-out) both; }
 @media (min-width: 640px) {
   .animate-sheet-up { animation-name: pop-in; animation-duration: 220ms; }
@@ -161,8 +173,8 @@ html.dark {
 /* Progress fill: grows from the left on mount, then eases to new values */
 .progress-fill {
   transform-origin: left center;
-  animation: grow-x 800ms var(--ease-out) both;
-  transition: width 600ms var(--ease-out);
+  animation: grow-x 700ms var(--ease-out) both;
+  transition: width 550ms var(--ease-out);
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -3,8 +3,8 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 const mockRpc = vi.fn();
 const mockMaybeSingle = vi.fn();
 
-vi.mock("@/lib/supabase/server", () => ({
-  createSupabaseServerClient: vi.fn(async () => ({
+vi.mock("@/lib/supabase/admin", () => ({
+  createSupabaseAdminClient: vi.fn(() => ({
     rpc: mockRpc,
     from: () => ({
       select: () => ({
@@ -19,6 +19,7 @@ vi.mock("@/lib/supabase/server", () => ({
 }));
 
 import {
+  QuotaStorageError,
   reserveAiScanQuota,
   refundAiScanQuota,
   getUserDailyQuotaStatus,
@@ -28,6 +29,7 @@ import {
 describe("quota-ledger (atomic reserve-first and refund-on-failure)", () => {
   const originalUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const originalAnon = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  const originalServiceRole = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
   beforeEach(() => {
     resetDemoQuotaStoreForTests();
@@ -38,6 +40,8 @@ describe("quota-ledger (atomic reserve-first and refund-on-failure)", () => {
   afterEach(() => {
     process.env.NEXT_PUBLIC_SUPABASE_URL = originalUrl;
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = originalAnon;
+    process.env.SUPABASE_SERVICE_ROLE_KEY = originalServiceRole;
+    vi.unstubAllEnvs();
   });
 
   it("enforces per-user daily scan limit and refunds quota on failure", async () => {
@@ -95,9 +99,11 @@ describe("quota-ledger (atomic reserve-first and refund-on-failure)", () => {
     expect(second.reason).toBe("GLOBAL_LIMIT_REACHED");
   });
 
-  it("falls back cleanly to in-memory quota ledger when Supabase returns 42501 permission denied", async () => {
+  it("falls back cleanly to in-memory quota ledger when Supabase returns 42501 permission denied in dev/test", async () => {
     process.env.NEXT_PUBLIC_SUPABASE_URL = "https://example.supabase.co";
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = "sb_publishable_test_key";
+    process.env.SUPABASE_SERVICE_ROLE_KEY = "test-service-role-key";
+    vi.stubEnv("NODE_ENV", "test");
 
     mockMaybeSingle.mockResolvedValue({
       data: null,
@@ -132,5 +138,70 @@ describe("quota-ledger (atomic reserve-first and refund-on-failure)", () => {
 
     const refunded = await refundAiScanQuota({ userId, scanDate });
     expect(refunded).toBe(0);
+  });
+
+  it("fails closed with QuotaStorageError (503) in production when Supabase is configured without service role key", async () => {
+    process.env.NEXT_PUBLIC_SUPABASE_URL = "https://example.supabase.co";
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = "sb_publishable_test_key";
+    process.env.SUPABASE_SERVICE_ROLE_KEY = "";
+    vi.stubEnv("NODE_ENV", "production");
+
+    const userId = "11111111-1111-4111-8111-111111111111";
+    const scanDate = "2026-11-15";
+
+    await expect(
+      getUserDailyQuotaStatus({ userId, scanDate })
+    ).rejects.toBeInstanceOf(QuotaStorageError);
+
+    await expect(
+      reserveAiScanQuota({ userId, scanDate })
+    ).rejects.toMatchObject({
+      statusCode: 503,
+      code: "QUOTA_UNAVAILABLE",
+    });
+
+    await expect(
+      refundAiScanQuota({ userId, scanDate })
+    ).rejects.toBeInstanceOf(QuotaStorageError);
+  });
+
+  it("fails closed with QuotaStorageError (503) in production when Supabase quota RPC returns 42501", async () => {
+    process.env.NEXT_PUBLIC_SUPABASE_URL = "https://example.supabase.co";
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = "sb_publishable_test_key";
+    process.env.SUPABASE_SERVICE_ROLE_KEY = "test-service-role-key";
+    vi.stubEnv("NODE_ENV", "production");
+
+    mockMaybeSingle.mockResolvedValue({
+      data: null,
+      error: {
+        code: "42501",
+        message: "permission denied for table ai_scan_usage",
+      },
+    });
+    mockRpc.mockResolvedValue({
+      data: null,
+      error: {
+        code: "42501",
+        message: "permission denied for function increment_ai_scan_if_under_limit",
+      },
+    });
+
+    const userId = "11111111-1111-4111-8111-111111111111";
+    const scanDate = "2026-11-15";
+
+    await expect(
+      getUserDailyQuotaStatus({ userId, scanDate })
+    ).rejects.toBeInstanceOf(QuotaStorageError);
+
+    await expect(
+      reserveAiScanQuota({ userId, scanDate })
+    ).rejects.toMatchObject({
+      statusCode: 503,
+      code: "QUOTA_UNAVAILABLE",
+    });
+
+    await expect(
+      refundAiScanQuota({ userId, scanDate })
+    ).rejects.toBeInstanceOf(QuotaStorageError);
   });
 });

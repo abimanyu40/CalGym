@@ -1,5 +1,18 @@
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
-import { isServiceRoleConfigured } from "@/lib/supabase/config";
+import {
+  isServiceRoleConfigured,
+  isSupabaseConfigured,
+} from "@/lib/supabase/config";
+
+export class QuotaStorageError extends Error {
+  statusCode = 503;
+  code = "QUOTA_UNAVAILABLE";
+
+  constructor(message: string) {
+    super(message);
+    this.name = "QuotaStorageError";
+  }
+}
 
 export interface QuotaReservationResult {
   allowed: boolean;
@@ -15,6 +28,14 @@ const demoQuotaStore = new Map<string, number>();
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function isProductionServerEnv(): boolean {
+  return process.env.NODE_ENV === "production" || process.env.VERCEL === "1";
+}
+
+function shouldFailClosedOnQuotaFallback(): boolean {
+  return isSupabaseConfigured() && isProductionServerEnv();
+}
 
 function isSchemaOrGrantError(err: { code?: string; message?: string } | null): boolean {
   if (!err) return false;
@@ -77,9 +98,15 @@ export async function getUserDailyQuotaStatus(params: {
       };
     }
 
-    if (!isSchemaOrGrantError(error)) {
-      throw new Error(`Failed to query AI scan quota: ${error.message}`);
+    if (!isSchemaOrGrantError(error) || shouldFailClosedOnQuotaFallback()) {
+      throw new QuotaStorageError(
+        `Failed to query AI scan quota: ${error.message}`
+      );
     }
+  } else if (shouldFailClosedOnQuotaFallback()) {
+    throw new QuotaStorageError(
+      "AI scan quota requires SUPABASE_SERVICE_ROLE_KEY in production."
+    );
   }
 
   const key = `${params.userId}:${params.scanDate}`;
@@ -137,9 +164,15 @@ export async function reserveAiScanQuota(params: {
       };
     }
 
-    if (error && !isSchemaOrGrantError(error)) {
-      throw new Error(`Failed to reserve AI scan quota: ${error.message}`);
+    if (error && (!isSchemaOrGrantError(error) || shouldFailClosedOnQuotaFallback())) {
+      throw new QuotaStorageError(
+        `Failed to reserve AI scan quota: ${error.message}`
+      );
     }
+  } else if (shouldFailClosedOnQuotaFallback()) {
+    throw new QuotaStorageError(
+      "AI scan quota requires SUPABASE_SERVICE_ROLE_KEY in production."
+    );
   }
 
   // Fallback atomic reservation in local memory for Demo Mode / pre-grant
@@ -204,9 +237,15 @@ export async function refundAiScanQuota(params: {
       demoQuotaStore.set(`${params.userId}:${params.scanDate}`, nextCount);
       return nextCount;
     }
-    if (error && !isSchemaOrGrantError(error)) {
-      throw new Error(`Failed to refund AI scan quota: ${error.message}`);
+    if (error && (!isSchemaOrGrantError(error) || shouldFailClosedOnQuotaFallback())) {
+      throw new QuotaStorageError(
+        `Failed to refund AI scan quota: ${error.message}`
+      );
     }
+  } else if (shouldFailClosedOnQuotaFallback()) {
+    throw new QuotaStorageError(
+      "AI scan quota requires SUPABASE_SERVICE_ROLE_KEY in production."
+    );
   }
 
   const key = `${params.userId}:${params.scanDate}`;

@@ -1,0 +1,95 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { NextRequest } from "next/server";
+
+const mockGetUser = vi.fn();
+
+vi.mock("@supabase/ssr", () => ({
+  createServerClient: vi.fn(() => ({
+    auth: {
+      getUser: mockGetUser,
+    },
+  })),
+}));
+
+import { middleware } from "@/middleware";
+
+describe("middleware auth & callback routing", () => {
+  const originalUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const originalAnon = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+
+  beforeEach(() => {
+    mockGetUser.mockReset();
+    process.env.NEXT_PUBLIC_SUPABASE_URL = "https://example.supabase.co";
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = "sb_publishable_test_key";
+  });
+
+  afterEach(() => {
+    process.env.NEXT_PUBLIC_SUPABASE_URL = originalUrl;
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = originalAnon;
+  });
+
+  it("allows confirmed signed-in users through /auth/callback without redirecting to /", async () => {
+    mockGetUser.mockResolvedValue({
+      data: {
+        user: {
+          id: "11111111-1111-4111-8111-111111111111",
+          email_confirmed_at: "2026-11-15T10:00:00.000Z",
+        },
+      },
+    });
+
+    const req = new NextRequest(
+      "http://localhost:3000/auth/callback?code=oauth-code&next=/settings"
+    );
+    const res = await middleware(req);
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get("location")).toBeNull();
+  });
+
+  it("redirects confirmed signed-in users away from /login to /", async () => {
+    mockGetUser.mockResolvedValue({
+      data: {
+        user: {
+          id: "11111111-1111-4111-8111-111111111111",
+          email_confirmed_at: "2026-11-15T10:00:00.000Z",
+        },
+      },
+    });
+
+    const req = new NextRequest("http://localhost:3000/login");
+    const res = await middleware(req);
+
+    expect(res.status).toBe(307);
+    expect(res.headers.get("location")).toBe("http://localhost:3000/");
+  });
+
+  it("redirects signed-out users on protected routes to /login", async () => {
+    mockGetUser.mockResolvedValue({
+      data: { user: null },
+    });
+
+    const req = new NextRequest("http://localhost:3000/");
+    const res = await middleware(req);
+
+    expect(res.status).toBe(307);
+    expect(res.headers.get("location")).toBe("http://localhost:3000/login");
+  });
+
+  it("redirects unverified users on protected routes to /verify-email", async () => {
+    mockGetUser.mockResolvedValue({
+      data: {
+        user: {
+          id: "11111111-1111-4111-8111-111111111111",
+          email_confirmed_at: null,
+        },
+      },
+    });
+
+    const req = new NextRequest("http://localhost:3000/");
+    const res = await middleware(req);
+
+    expect(res.status).toBe(307);
+    expect(res.headers.get("location")).toBe("http://localhost:3000/verify-email");
+  });
+});

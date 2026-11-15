@@ -30,8 +30,8 @@ import {
   miToKm,
 } from "@/lib/units";
 import {
-  DEFAULT_TIMEZONE,
   formatTimezoneWithUtcOffset,
+  getSafeTimeZone,
   getTimezoneOptions,
 } from "@/lib/dates";
 
@@ -41,6 +41,7 @@ export default function SettingsPage() {
   const [savedBanner, setSavedBanner] = useState<string | null>(null);
 
   const tzOptions = getTimezoneOptions(profile.timezone);
+  const detectedTimezone = getSafeTimeZone();
 
   const form = useForm<SettingsInput>({
     resolver: zodResolver(SettingsSchema),
@@ -105,7 +106,7 @@ export default function SettingsPage() {
       {savedBanner && (
         <div
           role="status"
-          className="rounded-md border border-[var(--status-success)] bg-[var(--status-success-bg)] p-3 text-xs sm:text-sm font-medium text-[var(--status-success)] flex items-center justify-between gap-2"
+          className="animate-banner-in rounded-md border border-[var(--status-success)] bg-[var(--status-success-bg)] p-3 text-xs sm:text-sm font-medium text-[var(--status-success)] flex items-center justify-between gap-2"
         >
           <span className="inline-flex items-center gap-2">
             <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -145,10 +146,10 @@ export default function SettingsPage() {
               <div className="grid grid-cols-2 gap-2.5">
                 <label
                   htmlFor="settings-unit-kg"
-                  className={`min-h-[48px] flex items-center justify-between rounded-md border px-3 py-2 text-xs font-bold ${
+                  className={`cursor-pointer min-h-[48px] flex items-center justify-between rounded-md border px-3 py-2 text-xs font-bold transition-[border-color,background-color,transform] duration-150 active:scale-[0.99] ${
                     watchedUnit === "kg"
                       ? "border-[var(--accent-primary)] bg-[var(--accent-subtle)] text-[var(--accent-subtle-text)]"
-                      : "border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-primary)]"
+                      : "border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-muted)]"
                   }`}
                 >
                   <span>Metric (kg / km)</span>
@@ -167,10 +168,10 @@ export default function SettingsPage() {
 
                 <label
                   htmlFor="settings-unit-lbs"
-                  className={`min-h-[48px] flex items-center justify-between rounded-md border px-3 py-2 text-xs font-bold ${
+                  className={`cursor-pointer min-h-[48px] flex items-center justify-between rounded-md border px-3 py-2 text-xs font-bold transition-[border-color,background-color,transform] duration-150 active:scale-[0.99] ${
                     watchedUnit === "lbs"
                       ? "border-[var(--accent-primary)] bg-[var(--accent-subtle)] text-[var(--accent-subtle-text)]"
-                      : "border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-primary)]"
+                      : "border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-muted)]"
                   }`}
                 >
                   <span>Imperial (lbs / mi)</span>
@@ -207,10 +208,10 @@ export default function SettingsPage() {
                     <label
                       key={item.value}
                       htmlFor={`settings-theme-${item.value}`}
-                      className={`min-h-[48px] flex items-center justify-center gap-1.5 rounded-md border px-2 py-2 text-xs font-bold ${
+                      className={`cursor-pointer min-h-[48px] flex items-center justify-center gap-1.5 rounded-md border px-2 py-2 text-xs font-bold transition-[border-color,background-color,transform] duration-150 active:scale-[0.98] ${
                         watchedTheme === item.value
                           ? "border-[var(--accent-primary)] bg-[var(--accent-subtle)] text-[var(--accent-subtle-text)]"
-                          : "border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-primary)]"
+                          : "border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-muted)]"
                       }`}
                     >
                       <Icon className="h-3.5 w-3.5" aria-hidden="true" />
@@ -281,19 +282,19 @@ export default function SettingsPage() {
                 <Label htmlFor="settings-tz" className="mb-0">
                   Timezone (UTC Offset)
                 </Label>
-                {form.watch("timezone") !== DEFAULT_TIMEZONE && (
+                {form.watch("timezone") !== detectedTimezone && (
                   <button
                     type="button"
                     onClick={() => {
-                      form.setValue("timezone", DEFAULT_TIMEZONE);
-                      updateProfile({ timezone: DEFAULT_TIMEZONE });
+                      form.setValue("timezone", detectedTimezone);
+                      updateProfile({ timezone: detectedTimezone });
                       setSavedBanner(
-                        `Timezone updated to ${formatTimezoneWithUtcOffset(DEFAULT_TIMEZONE)}.`
+                        `Timezone updated to ${formatTimezoneWithUtcOffset(detectedTimezone)}.`
                       );
                     }}
                     className="text-xs font-semibold text-[var(--accent-primary)] underline"
                   >
-                    Set UTC+7
+                    Use Device Timezone
                   </button>
                 )}
               </div>
