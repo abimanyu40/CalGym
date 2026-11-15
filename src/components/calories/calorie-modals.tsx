@@ -1,0 +1,716 @@
+"use client";
+
+import React, { useEffect, useState } from "react";
+import { useForm, useFieldArray } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { Calculator, Loader2, Plus, Trash2 } from "lucide-react";
+import {
+  Button,
+  Input,
+  Label,
+  ModalDialog,
+  Select,
+} from "@/components/ui/primitives";
+import type { MealType } from "@/lib/store";
+import { estimateFoodFromLocalDictionary } from "@/lib/ai/provider";
+import {
+  FoodLogInputSchema,
+  type FoodLogInput,
+  SavedFoodInputSchema,
+  type SavedFoodInput,
+  AIReviewFormSchema,
+  type AIReviewFormInput,
+  type DetectedFoodItem,
+} from "@/lib/schemas";
+
+export const MEAL_SLOTS: Array<{ key: MealType; title: string }> = [
+  { key: "breakfast", title: "Breakfast" },
+  { key: "lunch", title: "Lunch" },
+  { key: "dinner", title: "Dinner" },
+  { key: "snack", title: "Snacks" },
+];
+
+export interface AiReviewModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  heading: string;
+  selectedDate: string;
+  initialItems: DetectedFoodItem[];
+  onConfirm: (values: AIReviewFormInput) => Promise<void>;
+}
+
+export function AiReviewModal({
+  isOpen,
+  onClose,
+  heading,
+  selectedDate,
+  initialItems,
+  onConfirm,
+}: AiReviewModalProps) {
+  const aiReviewForm = useForm<AIReviewFormInput>({
+    resolver: zodResolver(AIReviewFormSchema),
+    defaultValues: {
+      meal_type: "lunch",
+      log_date: selectedDate,
+      items: initialItems,
+    },
+  });
+
+  const {
+    fields: aiItems,
+    append: appendAiItem,
+    remove: removeAiItem,
+  } = useFieldArray({
+    control: aiReviewForm.control,
+    name: "items",
+  });
+
+  useEffect(() => {
+    if (isOpen) {
+      aiReviewForm.reset({
+        meal_type: "lunch",
+        log_date: selectedDate,
+        items: initialItems,
+      });
+    }
+  }, [isOpen, selectedDate, initialItems, aiReviewForm]);
+
+  return (
+    <ModalDialog
+      isOpen={isOpen}
+      onClose={onClose}
+      title={`Review AI Nutrition Estimate: ${heading}`}
+      description="Inspect and edit detected food items, serving sizes, calories, and macros before saving to your logbook."
+    >
+      <form
+        onSubmit={aiReviewForm.handleSubmit(onConfirm)}
+        className="space-y-4"
+        noValidate
+      >
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <Label htmlFor="ai-review-meal">Meal Slot</Label>
+            <Select id="ai-review-meal" {...aiReviewForm.register("meal_type")}>
+              {MEAL_SLOTS.map((s) => (
+                <option key={s.key} value={s.key}>
+                  {s.title}
+                </option>
+              ))}
+            </Select>
+          </div>
+          <div>
+            <Label htmlFor="ai-review-date">Log Date</Label>
+            <Input
+              id="ai-review-date"
+              type="date"
+              {...aiReviewForm.register("log_date")}
+            />
+          </div>
+        </div>
+
+        <div className="space-y-3">
+          {aiItems.map((field, index) => (
+            <div
+              key={field.id}
+              className="rounded-md border border-[var(--border-strong)] bg-[var(--bg-muted)] p-3 space-y-3"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-mono font-bold uppercase text-[var(--text-secondary)]">
+                  Detected Item #{index + 1}
+                </span>
+                {aiItems.length > 1 && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => removeAiItem(index)}
+                  >
+                    <Trash2
+                      className="h-3.5 w-3.5 text-[var(--status-danger)]"
+                      aria-hidden="true"
+                    />
+                    <span>Remove</span>
+                  </Button>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <Label htmlFor={`ai-item-name-${index}`}>Food Name</Label>
+                  <Input
+                    id={`ai-item-name-${index}`}
+                    {...aiReviewForm.register(`items.${index}.name`)}
+                  />
+                </div>
+                <div>
+                  <Label htmlFor={`ai-item-serving-${index}`}>
+                    Serving Size
+                  </Label>
+                  <Input
+                    id={`ai-item-serving-${index}`}
+                    {...aiReviewForm.register(`items.${index}.serving_size`)}
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-4 gap-2">
+                <div>
+                  <Label htmlFor={`ai-item-kcal-${index}`}>kcal</Label>
+                  <Input
+                    id={`ai-item-kcal-${index}`}
+                    type="number"
+                    className="tabular-nums"
+                    {...aiReviewForm.register(`items.${index}.calories_kcal`)}
+                  />
+                </div>
+                <div>
+                  <Label htmlFor={`ai-item-p-${index}`}>Protein (g)</Label>
+                  <Input
+                    id={`ai-item-p-${index}`}
+                    type="number"
+                    step="0.1"
+                    className="tabular-nums"
+                    {...aiReviewForm.register(`items.${index}.protein_g`)}
+                  />
+                </div>
+                <div>
+                  <Label htmlFor={`ai-item-c-${index}`}>Carbs (g)</Label>
+                  <Input
+                    id={`ai-item-c-${index}`}
+                    type="number"
+                    step="0.1"
+                    className="tabular-nums"
+                    {...aiReviewForm.register(`items.${index}.carbs_g`)}
+                  />
+                </div>
+                <div>
+                  <Label htmlFor={`ai-item-f-${index}`}>Fat (g)</Label>
+                  <Input
+                    id={`ai-item-f-${index}`}
+                    type="number"
+                    step="0.1"
+                    className="tabular-nums"
+                    {...aiReviewForm.register(`items.${index}.fat_g`)}
+                  />
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={() =>
+              appendAiItem({
+                name: "Additional Item",
+                serving_size: "1 serving",
+                calories_kcal: 100,
+                protein_g: 5,
+                carbs_g: 10,
+                fat_g: 3,
+              })
+            }
+          >
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            <span>Add Another Item</span>
+          </Button>
+
+          <div className="flex items-center gap-2">
+            <Button type="button" variant="outline" onClick={onClose}>
+              <span>Cancel</span>
+            </Button>
+            <Button type="submit" variant="primary">
+              <span>Confirm & Save to Logbook</span>
+            </Button>
+          </div>
+        </div>
+      </form>
+    </ModalDialog>
+  );
+}
+
+export interface ManualFoodModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  selectedDate: string;
+  defaultMealType: MealType;
+  onSubmitManual: (
+    values: FoodLogInput,
+    saveAlsoToLibrary: boolean
+  ) => Promise<void>;
+}
+
+export function ManualFoodModal({
+  isOpen,
+  onClose,
+  selectedDate,
+  defaultMealType,
+  onSubmitManual,
+}: ManualFoodModalProps) {
+  const [saveAlsoToLibrary, setSaveAlsoToLibrary] = useState(false);
+  const [isCalculating, setIsCalculating] = useState(false);
+  const [calcHint, setCalcHint] = useState<string | null>(null);
+
+  const manualForm = useForm<FoodLogInput>({
+    resolver: zodResolver(FoodLogInputSchema),
+    defaultValues: {
+      log_date: selectedDate,
+      meal_type: defaultMealType,
+      name: "",
+      servings: 1,
+      calories_kcal: 300,
+      protein_g: 25,
+      carbs_g: 30,
+      fat_g: 8,
+      source: "manual",
+    },
+  });
+
+  useEffect(() => {
+    if (isOpen) {
+      manualForm.reset({
+        log_date: selectedDate,
+        meal_type: defaultMealType,
+        name: "",
+        servings: 1,
+        calories_kcal: 300,
+        protein_g: 25,
+        carbs_g: 30,
+        fat_g: 8,
+        source: "manual",
+      });
+      setSaveAlsoToLibrary(false);
+      setCalcHint(null);
+    }
+  }, [isOpen, selectedDate, defaultMealType, manualForm]);
+
+  const handleCalculateManualNutrition = async () => {
+    const rawName = (manualForm.getValues("name") ?? "").trim();
+    if (rawName.length < 2) {
+      manualForm.setError("name", {
+        type: "manual",
+        message: "Enter a food name first to calculate nutrition.",
+      });
+      return;
+    }
+
+    manualForm.clearErrors("name");
+    setIsCalculating(true);
+    setCalcHint(null);
+
+    try {
+      let estimate = estimateFoodFromLocalDictionary(rawName);
+      try {
+        const res = await fetch("/api/ai/estimate-food", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ foodName: rawName }),
+        });
+        if (res.ok) {
+          const data = (await res.json()) as {
+            estimate?: {
+              calories_kcal: number;
+              protein_g: number;
+              carbs_g: number;
+              fat_g: number;
+            };
+          };
+          if (data.estimate) {
+            estimate = { ...data.estimate, source: "ai" };
+          }
+        }
+      } catch {
+        // Offline or network error: use local dictionary estimate
+      }
+
+      manualForm.setValue("calories_kcal", estimate.calories_kcal, {
+        shouldValidate: true,
+        shouldDirty: true,
+      });
+      manualForm.setValue("protein_g", estimate.protein_g, {
+        shouldValidate: true,
+        shouldDirty: true,
+      });
+      manualForm.setValue("carbs_g", estimate.carbs_g, {
+        shouldValidate: true,
+        shouldDirty: true,
+      });
+      manualForm.setValue("fat_g", estimate.fat_g, {
+        shouldValidate: true,
+        shouldDirty: true,
+      });
+      setCalcHint(
+        `Calculated for "${rawName}": ${estimate.calories_kcal} kcal (${estimate.protein_g}g P, ${estimate.carbs_g}g C, ${estimate.fat_g}g F)`
+      );
+    } finally {
+      setIsCalculating(false);
+    }
+  };
+
+  const handleSubmit = async (values: FoodLogInput) => {
+    await onSubmitManual(values, saveAlsoToLibrary);
+  };
+
+  return (
+    <ModalDialog
+      isOpen={isOpen}
+      onClose={onClose}
+      title="Log Food Item Manually"
+      description="Enter nutrition values per serving, or type a food name and click Calculate."
+    >
+      <form
+        onSubmit={manualForm.handleSubmit(handleSubmit)}
+        className="space-y-4"
+        noValidate
+      >
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <Label htmlFor="manual-meal-type">Meal Slot</Label>
+            <Select
+              id="manual-meal-type"
+              {...manualForm.register("meal_type")}
+            >
+              {MEAL_SLOTS.map((s) => (
+                <option key={s.key} value={s.key}>
+                  {s.title}
+                </option>
+              ))}
+            </Select>
+          </div>
+
+          <div>
+            <Label htmlFor="manual-servings">Servings</Label>
+            <Input
+              id="manual-servings"
+              type="number"
+              step="0.25"
+              className="tabular-nums"
+              {...manualForm.register("servings")}
+            />
+          </div>
+        </div>
+
+        <div>
+          <Label htmlFor="manual-food-name">Food Name</Label>
+          <div className="flex items-stretch gap-2">
+            <div className="flex-1">
+              <Input
+                id="manual-food-name"
+                placeholder="e.g., Greek Yogurt Bowl or 150g Chicken Breast"
+                {...manualForm.register("name")}
+              />
+            </div>
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={isCalculating}
+              onClick={handleCalculateManualNutrition}
+              className="shrink-0 whitespace-nowrap"
+            >
+              {isCalculating ? (
+                <>
+                  <Loader2
+                    className="h-4 w-4 animate-spin"
+                    aria-hidden="true"
+                  />
+                  <span>Calculating...</span>
+                </>
+              ) : (
+                <>
+                  <Calculator className="h-4 w-4" aria-hidden="true" />
+                  <span>Calculate</span>
+                </>
+              )}
+            </Button>
+          </div>
+          {manualForm.formState.errors.name && (
+            <p className="mt-1 text-xs font-medium text-[var(--status-danger)]">
+              {manualForm.formState.errors.name.message}
+            </p>
+          )}
+          {calcHint && !manualForm.formState.errors.name && (
+            <p className="mt-1 text-xs font-medium text-[var(--status-success)] tabular-nums">
+              {calcHint}
+            </p>
+          )}
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <div>
+            <Label htmlFor="manual-kcal">Calories (kcal)</Label>
+            <Input
+              id="manual-kcal"
+              type="number"
+              className="tabular-nums"
+              {...manualForm.register("calories_kcal")}
+            />
+          </div>
+          <div>
+            <Label htmlFor="manual-protein">Protein (g)</Label>
+            <Input
+              id="manual-protein"
+              type="number"
+              step="0.1"
+              className="tabular-nums"
+              {...manualForm.register("protein_g")}
+            />
+          </div>
+          <div>
+            <Label htmlFor="manual-carbs">Carbs (g)</Label>
+            <Input
+              id="manual-carbs"
+              type="number"
+              step="0.1"
+              className="tabular-nums"
+              {...manualForm.register("carbs_g")}
+            />
+          </div>
+          <div>
+            <Label htmlFor="manual-fat">Fat (g)</Label>
+            <Input
+              id="manual-fat"
+              type="number"
+              step="0.1"
+              className="tabular-nums"
+              {...manualForm.register("fat_g")}
+            />
+          </div>
+        </div>
+
+        <label
+          htmlFor="save-also-checkbox"
+          className="min-h-[44px] flex items-center gap-2.5 text-xs font-semibold text-[var(--text-primary)]"
+        >
+          <input
+            id="save-also-checkbox"
+            type="checkbox"
+            checked={saveAlsoToLibrary}
+            onChange={(e) => setSaveAlsoToLibrary(e.target.checked)}
+            className="h-4 w-4 accent-[var(--accent-primary)]"
+          />
+          <span>Also save this item to my Saved Foods Library</span>
+        </label>
+
+        <div className="flex justify-end gap-2 pt-2">
+          <Button type="button" variant="outline" onClick={onClose}>
+            <span>Cancel</span>
+          </Button>
+          <Button type="submit" variant="primary">
+            <span>Save Food Log</span>
+          </Button>
+        </div>
+      </form>
+    </ModalDialog>
+  );
+}
+
+export interface SavedFoodModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  onCreateSavedFood: (values: SavedFoodInput) => Promise<void>;
+}
+
+export function SavedFoodModal({
+  isOpen,
+  onClose,
+  onCreateSavedFood,
+}: SavedFoodModalProps) {
+  const [isCalculatingSaved, setIsCalculatingSaved] = useState(false);
+
+  const savedFoodForm = useForm<SavedFoodInput>({
+    resolver: zodResolver(SavedFoodInputSchema),
+    defaultValues: {
+      name: "",
+      serving_label: "100g",
+      calories_kcal: 200,
+      protein_g: 20,
+      carbs_g: 15,
+      fat_g: 5,
+    },
+  });
+
+  useEffect(() => {
+    if (isOpen) {
+      savedFoodForm.reset({
+        name: "",
+        serving_label: "100g",
+        calories_kcal: 200,
+        protein_g: 20,
+        carbs_g: 15,
+        fat_g: 5,
+      });
+    }
+  }, [isOpen, savedFoodForm]);
+
+  const handleCalculateSavedFood = async () => {
+    const rawName = (savedFoodForm.getValues("name") ?? "").trim();
+    if (rawName.length < 2) {
+      savedFoodForm.setError("name", {
+        type: "manual",
+        message: "Enter a food name first to calculate nutrition.",
+      });
+      return;
+    }
+
+    savedFoodForm.clearErrors("name");
+    setIsCalculatingSaved(true);
+    try {
+      let estimate = estimateFoodFromLocalDictionary(rawName);
+      try {
+        const res = await fetch("/api/ai/estimate-food", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ foodName: rawName }),
+        });
+        if (res.ok) {
+          const data = (await res.json()) as {
+            estimate?: {
+              calories_kcal: number;
+              protein_g: number;
+              carbs_g: number;
+              fat_g: number;
+            };
+          };
+          if (data.estimate) {
+            estimate = { ...data.estimate, source: "ai" };
+          }
+        }
+      } catch {
+        // Offline or network error: use local dictionary estimate
+      }
+
+      savedFoodForm.setValue("calories_kcal", estimate.calories_kcal, {
+        shouldValidate: true,
+        shouldDirty: true,
+      });
+      savedFoodForm.setValue("protein_g", estimate.protein_g, {
+        shouldValidate: true,
+        shouldDirty: true,
+      });
+      savedFoodForm.setValue("carbs_g", estimate.carbs_g, {
+        shouldValidate: true,
+        shouldDirty: true,
+      });
+      savedFoodForm.setValue("fat_g", estimate.fat_g, {
+        shouldValidate: true,
+        shouldDirty: true,
+      });
+    } finally {
+      setIsCalculatingSaved(false);
+    }
+  };
+
+  return (
+    <ModalDialog
+      isOpen={isOpen}
+      onClose={onClose}
+      title="Add Custom Saved Food"
+      description="Save a frequently eaten food or meal for one-tap logging."
+    >
+      <form
+        onSubmit={savedFoodForm.handleSubmit(onCreateSavedFood)}
+        className="space-y-4"
+        noValidate
+      >
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <Label htmlFor="sf-name">Food Name</Label>
+            <div className="flex items-stretch gap-2">
+              <div className="flex-1">
+                <Input
+                  id="sf-name"
+                  placeholder="e.g., Whey Protein Shake"
+                  {...savedFoodForm.register("name")}
+                />
+              </div>
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={isCalculatingSaved}
+                onClick={handleCalculateSavedFood}
+                className="shrink-0 whitespace-nowrap"
+              >
+                {isCalculatingSaved ? (
+                  <Loader2
+                    className="h-4 w-4 animate-spin"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <Calculator className="h-4 w-4" aria-hidden="true" />
+                )}
+                <span>Calculate</span>
+              </Button>
+            </div>
+            {savedFoodForm.formState.errors.name && (
+              <p className="mt-1 text-xs font-medium text-[var(--status-danger)]">
+                {savedFoodForm.formState.errors.name.message}
+              </p>
+            )}
+          </div>
+          <div>
+            <Label htmlFor="sf-serving">Serving Label</Label>
+            <Input
+              id="sf-serving"
+              placeholder="e.g., 1 scoop (32g)"
+              {...savedFoodForm.register("serving_label")}
+            />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <div>
+            <Label htmlFor="sf-kcal">kcal</Label>
+            <Input
+              id="sf-kcal"
+              type="number"
+              className="tabular-nums"
+              {...savedFoodForm.register("calories_kcal")}
+            />
+          </div>
+          <div>
+            <Label htmlFor="sf-p">Protein (g)</Label>
+            <Input
+              id="sf-p"
+              type="number"
+              step="0.1"
+              className="tabular-nums"
+              {...savedFoodForm.register("protein_g")}
+            />
+          </div>
+          <div>
+            <Label htmlFor="sf-c">Carbs (g)</Label>
+            <Input
+              id="sf-c"
+              type="number"
+              step="0.1"
+              className="tabular-nums"
+              {...savedFoodForm.register("carbs_g")}
+            />
+          </div>
+          <div>
+            <Label htmlFor="sf-f">Fat (g)</Label>
+            <Input
+              id="sf-f"
+              type="number"
+              step="0.1"
+              className="tabular-nums"
+              {...savedFoodForm.register("fat_g")}
+            />
+          </div>
+        </div>
+
+        <div className="flex justify-end gap-2 pt-2">
+          <Button type="button" variant="outline" onClick={onClose}>
+            <span>Cancel</span>
+          </Button>
+          <Button type="submit" variant="primary">
+            <span>Save to Library</span>
+          </Button>
+        </div>
+      </form>
+    </ModalDialog>
+  );
+}

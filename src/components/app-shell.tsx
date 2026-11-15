@@ -1,0 +1,345 @@
+"use client";
+
+import React, { useState } from "react";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import {
+  LayoutDashboard,
+  Utensils,
+  Dumbbell,
+  LineChart,
+  Settings,
+  Sun,
+  Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Database,
+} from "lucide-react";
+import { useCalGym } from "@/lib/store";
+import { getPairedDistanceUnit } from "@/lib/units";
+import { formatTimezoneWithUtcOffset } from "@/lib/dates";
+import { OfflineBanner } from "@/components/offline-banner";
+import { cn } from "@/components/ui/primitives";
+
+interface NavItem {
+  href: string;
+  label: string;
+  group: "daily" | "system";
+  icon: React.ComponentType<{ className?: string; "aria-hidden"?: boolean }>;
+}
+
+const NAV_ITEMS: NavItem[] = [
+  { href: "/", label: "Today", group: "daily", icon: LayoutDashboard },
+  { href: "/calories", label: "Calories", group: "daily", icon: Utensils },
+  { href: "/gym", label: "Gym", group: "daily", icon: Dumbbell },
+  { href: "/history", label: "History", group: "system", icon: LineChart },
+  { href: "/settings", label: "Settings", group: "system", icon: Settings },
+];
+
+export function AppShell({ children }: { children: React.ReactNode }) {
+  const pathname = usePathname();
+  const {
+    profile,
+    updateProfile,
+    isDemoMode,
+    isReady,
+    dbSyncWarning,
+    dismissDbSyncWarning,
+  } = useCalGym();
+  const [railCollapsed, setRailCollapsed] = useState(false);
+  const [copiedGrantSql, setCopiedGrantSql] = useState(false);
+
+  const distUnit = getPairedDistanceUnit(profile.weight_unit);
+
+  const handleCopyGrantSql = async () => {
+    const sqlSnippet = [
+      "insert into public.profiles (id, email) select id, coalesce(email, '') from auth.users on conflict (id) do nothing;",
+      "grant usage on schema public to anon, authenticated, service_role;",
+      "grant all on all tables in schema public to authenticated, service_role;",
+      "grant all on all sequences in schema public to authenticated, service_role;",
+      "grant select on public.exercises to anon;",
+      "alter default privileges in schema public grant all on tables to authenticated, service_role;",
+      "alter default privileges in schema public grant all on sequences to authenticated, service_role;",
+    ].join("\n");
+    try {
+      await navigator.clipboard.writeText(sqlSnippet);
+      setCopiedGrantSql(true);
+      setTimeout(() => setCopiedGrantSql(false), 3000);
+    } catch {
+      // Clipboard API unavailable
+    }
+  };
+
+  const toggleQuickTheme = () => {
+    const next = profile.theme === "dark" ? "light" : "dark";
+    updateProfile({ theme: next });
+  };
+
+  const isNavActive = (href: string) => {
+    if (href === "/") return pathname === "/";
+    return pathname === href || pathname.startsWith(`${href}/`);
+  };
+
+  return (
+    <div className="min-h-dvh flex flex-col bg-[var(--bg-primary)] text-[var(--text-primary)]">
+      <OfflineBanner />
+
+      {dbSyncWarning && (
+        <div
+          role="alert"
+          aria-label="Database synchronization notice"
+          className="bg-[var(--bg-muted)] border-b border-[var(--status-warning)] px-3 py-2 text-xs text-[var(--text-primary)] flex flex-wrap items-center justify-between gap-2"
+        >
+          <span className="inline-flex items-center gap-1.5 font-medium">
+            <Database
+              className="h-3.5 w-3.5 shrink-0 text-[var(--status-warning)]"
+              aria-hidden="true"
+            />
+            <span>{dbSyncWarning}</span>
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleCopyGrantSql}
+              className="rounded border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 py-1 text-xs font-semibold text-[var(--accent-primary)] hover:bg-[var(--bg-primary)] min-h-[32px]"
+            >
+              {copiedGrantSql ? "Copied SQL Fix" : "Copy SQL Fix for Supabase"}
+            </button>
+            <button
+              type="button"
+              onClick={dismissDbSyncWarning}
+              className="rounded px-2 py-1 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] min-h-[32px]"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
+
+      {isDemoMode && (
+        <div
+          role="region"
+          aria-label="Environment mode notice"
+          className="bg-[var(--bg-muted)] border-b border-[var(--border-default)] px-3 py-1.5 text-xs text-[var(--text-secondary)] flex flex-wrap items-center justify-between gap-2"
+        >
+          <span className="inline-flex items-center gap-1.5 font-medium text-[var(--text-primary)]">
+            <Database className="h-3.5 w-3.5 text-[var(--accent-primary)]" aria-hidden="true" />
+            <span>
+              Local Demo Mode: Supabase env vars not configured in .env.local. Entries persist in browser storage.
+            </span>
+          </span>
+          <Link
+            href="/onboarding"
+            className="underline font-semibold text-[var(--accent-primary)] py-1 px-2 min-h-[32px] inline-flex items-center"
+          >
+            Edit Onboarding Targets
+          </Link>
+        </div>
+      )}
+
+      {/* Top Mobile & Tablet Header */}
+      <header className="sticky top-0 z-30 border-b border-[var(--border-default)] bg-[var(--bg-surface)] px-4 py-2.5 flex items-center justify-between">
+        <div className="flex items-center gap-3">
+          <Link
+            href="/"
+            className="text-lg font-extrabold tracking-tight text-[var(--text-primary)] min-h-[44px] inline-flex items-center gap-2"
+          >
+            <span className="inline-flex h-7 w-7 items-center justify-center rounded bg-[var(--accent-primary)] text-xs font-black text-white">
+              CG
+            </span>
+            <span>CalGym</span>
+          </Link>
+          <span className="rounded border border-[var(--border-strong)] bg-[var(--bg-muted)] px-2 py-0.5 text-xs font-mono font-semibold text-[var(--text-secondary)] uppercase tabular-nums">
+            {profile.weight_unit} / {distUnit}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <Link
+            href="/settings#timezone-section"
+            title="Change timezone in Settings"
+            className="hidden sm:inline-flex items-center rounded border border-[var(--border-default)] bg-[var(--bg-muted)] px-2.5 py-1 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)] font-mono transition-colors"
+          >
+            {formatTimezoneWithUtcOffset(profile.timezone)}
+          </Link>
+          <button
+            type="button"
+            onClick={toggleQuickTheme}
+            aria-label={
+              profile.theme === "dark"
+                ? "Switch to light theme"
+                : "Switch to dark theme"
+            }
+            className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center gap-1.5 rounded-md border border-[var(--border-strong)] bg-[var(--bg-muted)] px-3 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--border-default)]"
+          >
+            {profile.theme === "dark" ? (
+              <>
+                <Sun className="h-4 w-4" aria-hidden="true" />
+                <span className="hidden sm:inline">Light</span>
+              </>
+            ) : (
+              <>
+                <Moon className="h-4 w-4" aria-hidden="true" />
+                <span className="hidden sm:inline">Dark</span>
+              </>
+            )}
+          </button>
+        </div>
+      </header>
+
+      <div className="flex-1 flex">
+        {/* Desktop & Tablet Left Navigation Rail (Reflows from mobile bottom nav at md breakpoint) */}
+        <aside
+          aria-label="Desktop navigation rail"
+          className={cn(
+            "hidden md:flex flex-col justify-between border-r border-[var(--border-default)] bg-[var(--bg-surface)] p-3 shrink-0 transition-all",
+            railCollapsed ? "w-20" : "w-60"
+          )}
+        >
+          <nav aria-label="Main navigation" className="space-y-6">
+            <div>
+              {!railCollapsed && (
+                <p className="px-3 mb-2 text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                  Daily Logging
+                </p>
+              )}
+              <ul className="space-y-1.5">
+                {NAV_ITEMS.filter((i) => i.group === "daily").map((item) => {
+                  const Icon = item.icon;
+                  const active = isNavActive(item.href);
+                  return (
+                    <li key={item.href}>
+                      <Link
+                        href={item.href}
+                        prefetch={true}
+                        aria-current={active ? "page" : undefined}
+                        aria-label={railCollapsed ? item.label : undefined}
+                        title={railCollapsed ? item.label : undefined}
+                        className={cn(
+                          "min-h-[44px] flex items-center gap-3 rounded-md px-3 py-2.5 text-sm transition-colors border-l-4",
+                          active
+                            ? "border-[var(--accent-primary)] bg-[var(--bg-muted)] font-bold text-[var(--text-primary)]"
+                            : "border-transparent font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-muted)] hover:text-[var(--text-primary)]"
+                        )}
+                      >
+                        <Icon className="h-5 w-5 shrink-0" aria-hidden={true} />
+                        {!railCollapsed && <span>{item.label}</span>}
+                      </Link>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+
+            <div>
+              {!railCollapsed && (
+                <p className="px-3 mb-2 text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                  Progress & Config
+                </p>
+              )}
+              <ul className="space-y-1.5">
+                {NAV_ITEMS.filter((i) => i.group === "system").map((item) => {
+                  const Icon = item.icon;
+                  const active = isNavActive(item.href);
+                  return (
+                    <li key={item.href}>
+                      <Link
+                        href={item.href}
+                        prefetch={true}
+                        aria-current={active ? "page" : undefined}
+                        aria-label={railCollapsed ? item.label : undefined}
+                        title={railCollapsed ? item.label : undefined}
+                        className={cn(
+                          "min-h-[44px] flex items-center gap-3 rounded-md px-3 py-2.5 text-sm transition-colors border-l-4",
+                          active
+                            ? "border-[var(--accent-primary)] bg-[var(--bg-muted)] font-bold text-[var(--text-primary)]"
+                            : "border-transparent font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-muted)] hover:text-[var(--text-primary)]"
+                        )}
+                      >
+                        <Icon className="h-5 w-5 shrink-0" aria-hidden={true} />
+                        {!railCollapsed && <span>{item.label}</span>}
+                      </Link>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          </nav>
+
+          <div className="pt-4 border-t border-[var(--border-default)]">
+            <button
+              type="button"
+              onClick={() => setRailCollapsed((c) => !c)}
+              aria-expanded={!railCollapsed}
+              aria-label={
+                railCollapsed
+                  ? "Expand navigation sidebar"
+                  : "Collapse navigation sidebar"
+              }
+              className="w-full min-h-[44px] flex items-center gap-2 rounded-md px-3 py-2 text-xs font-semibold text-[var(--text-secondary)] hover:bg-[var(--bg-muted)] hover:text-[var(--text-primary)]"
+            >
+              {railCollapsed ? (
+                <PanelLeftOpen className="h-4 w-4 shrink-0" aria-hidden="true" />
+              ) : (
+                <>
+                  <PanelLeftClose className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>Collapse Sidebar</span>
+                </>
+              )}
+            </button>
+          </div>
+        </aside>
+
+        {/* Main Content Landmark with bottom padding for mobile nav clearance */}
+        <main
+          id="main-content"
+          aria-busy={!isReady}
+          className="flex-1 w-full max-w-5xl mx-auto px-4 pt-5 pb-28 md:pb-10"
+        >
+          {children}
+        </main>
+      </div>
+
+      {/* Footer Landmark */}
+      <footer className="hidden md:block border-t border-[var(--border-default)] bg-[var(--bg-surface)] px-6 py-3 text-xs text-[var(--text-secondary)]">
+        <div className="max-w-5xl mx-auto flex items-center justify-between">
+          <span>CalGym V1 Open-Source PWA (MIT License)</span>
+          <span className="tabular-nums">
+            Fixed Daily Target: {profile.calorie_target_kcal} kcal ({profile.weight_unit.toUpperCase()} / {distUnit.toUpperCase()})
+          </span>
+        </div>
+      </footer>
+
+      {/* Mobile Bottom Navigation Bar (< 768px) with >= 44x44px tap targets and non-color-only active marker */}
+      <nav
+        aria-label="Mobile bottom navigation"
+        className="md:hidden fixed bottom-0 inset-x-0 z-40 border-t border-[var(--border-strong)] bg-[var(--bg-surface)] px-2 py-1"
+      >
+        <ul className="grid grid-cols-5 gap-1">
+          {NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const active = isNavActive(item.href);
+            return (
+              <li key={item.href}>
+                <Link
+                  href={item.href}
+                  prefetch={true}
+                  aria-current={active ? "page" : undefined}
+                  className={cn(
+                    "min-h-[52px] flex flex-col items-center justify-center rounded-md px-1 py-1 text-[11px] transition-colors border-t-2",
+                    active
+                      ? "border-[var(--accent-primary)] bg-[var(--bg-muted)] font-bold text-[var(--text-primary)]"
+                      : "border-transparent font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  )}
+                >
+                  <Icon className="h-5 w-5 mb-0.5" aria-hidden={true} />
+                  <span>{item.label}</span>
+                </Link>
+              </li>
+            );
+          })}
+        </ul>
+      </nav>
+    </div>
+  );
+}

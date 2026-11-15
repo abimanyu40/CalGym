@@ -1,0 +1,400 @@
+"use client";
+
+import React, { useState } from "react";
+import { useForm } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import {
+  Check,
+  CheckCircle2,
+  LogOut,
+  Smartphone,
+  Sun,
+  Moon,
+  Monitor,
+} from "lucide-react";
+import {
+  Button,
+  Card,
+  Input,
+  Label,
+  Select,
+  StatusTag,
+} from "@/components/ui/primitives";
+import { useCalGym } from "@/lib/store";
+import { SettingsSchema, type SettingsInput } from "@/lib/schemas";
+import {
+  formatDisplayNumber,
+  formatDistanceValue,
+  formatWeightValue,
+  lbsToKg,
+  miToKm,
+} from "@/lib/units";
+import {
+  DEFAULT_TIMEZONE,
+  formatTimezoneWithUtcOffset,
+  getTimezoneOptions,
+} from "@/lib/dates";
+
+export default function SettingsPage() {
+  const { profile, updateProfile, signOutUser, isDemoMode } = useCalGym();
+  const [savedBanner, setSavedBanner] = useState<string | null>(null);
+
+  const tzOptions = getTimezoneOptions(profile.timezone);
+
+  const form = useForm<SettingsInput>({
+    resolver: zodResolver(SettingsSchema),
+    values: {
+      weight_unit: profile.weight_unit,
+      timezone: profile.timezone,
+      calorie_target_kcal: profile.calorie_target_kcal,
+      protein_target_g: profile.protein_target_g,
+      carbs_target_g: profile.carbs_target_g,
+      fat_target_g: profile.fat_target_g,
+      default_rest_sec: profile.default_rest_sec,
+      theme: profile.theme,
+    },
+  });
+
+  const watchedUnit = form.watch("weight_unit");
+  const watchedTheme = form.watch("theme");
+
+  const sample100LbsInKg = formatDisplayNumber(
+    formatWeightValue(lbsToKg(100), "kg")
+  );
+  const sample5MiInKm = formatDisplayNumber(
+    formatDistanceValue(miToKm(5), "km")
+  );
+
+  const onSubmit = async (values: SettingsInput) => {
+    await updateProfile({
+      ...values,
+      onboarding_completed: true,
+    });
+    setSavedBanner(
+      `Saved preferences: ${values.weight_unit.toUpperCase()} units, ${values.calorie_target_kcal} kcal fixed daily budget, ${values.theme} theme.`
+    );
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="border-b border-[var(--border-default)] pb-4">
+        <h1 className="text-2xl font-extrabold tracking-tight text-[var(--text-primary)]">
+          Settings & PWA Configuration
+        </h1>
+        <p className="text-xs sm:text-sm text-[var(--text-secondary)]">
+          Manage your unit system (kg/km vs lbs/mi), fixed daily nutrition targets, rest timer, and theme.
+        </p>
+      </div>
+
+      {savedBanner && (
+        <div
+          role="status"
+          className="rounded-md border border-[var(--status-success)] bg-[var(--status-success-bg)] p-3 text-xs sm:text-sm font-medium text-[var(--status-success)] flex items-center justify-between gap-2"
+        >
+          <span className="inline-flex items-center gap-2">
+            <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>{savedBanner}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setSavedBanner(null)}
+            className="underline font-semibold px-2 py-1"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      <form
+        onSubmit={form.handleSubmit(onSubmit)}
+        className="space-y-6"
+        noValidate
+      >
+        {/* Unit System & Theme Card */}
+        <Card className="space-y-5">
+          <div>
+            <h2 className="text-base font-bold text-[var(--text-primary)]">
+              Units & Display Theme
+            </h2>
+            <p className="text-xs text-[var(--text-secondary)] mt-0.5 tabular-nums">
+              Canonical storage in full-precision kg/km with 1-decimal display conversion (e.g., 100 lbs = {sample100LbsInKg} kg, 5 mi = {sample5MiInKm} km).
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <fieldset className="space-y-2">
+              <legend className="text-xs font-semibold text-[var(--text-primary)]">
+                Weight & Cardio Distance Units
+              </legend>
+              <div className="grid grid-cols-2 gap-2.5">
+                <label
+                  htmlFor="settings-unit-kg"
+                  className={`min-h-[48px] flex items-center justify-between rounded-md border px-3 py-2 text-xs font-bold ${
+                    watchedUnit === "kg"
+                      ? "border-[var(--accent-primary)] bg-[var(--accent-subtle)] text-[var(--accent-subtle-text)]"
+                      : "border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-primary)]"
+                  }`}
+                >
+                  <span>Metric (kg / km)</span>
+                  <input
+                    id="settings-unit-kg"
+                    type="radio"
+                    value="kg"
+                    {...form.register("weight_unit")}
+                    onChange={() => {
+                      form.setValue("weight_unit", "kg");
+                      updateProfile({ weight_unit: "kg" });
+                    }}
+                    className="h-4 w-4 accent-[var(--accent-primary)]"
+                  />
+                </label>
+
+                <label
+                  htmlFor="settings-unit-lbs"
+                  className={`min-h-[48px] flex items-center justify-between rounded-md border px-3 py-2 text-xs font-bold ${
+                    watchedUnit === "lbs"
+                      ? "border-[var(--accent-primary)] bg-[var(--accent-subtle)] text-[var(--accent-subtle-text)]"
+                      : "border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-primary)]"
+                  }`}
+                >
+                  <span>Imperial (lbs / mi)</span>
+                  <input
+                    id="settings-unit-lbs"
+                    type="radio"
+                    value="lbs"
+                    {...form.register("weight_unit")}
+                    onChange={() => {
+                      form.setValue("weight_unit", "lbs");
+                      updateProfile({ weight_unit: "lbs" });
+                    }}
+                    className="h-4 w-4 accent-[var(--accent-primary)]"
+                  />
+                </label>
+              </div>
+            </fieldset>
+
+            <fieldset className="space-y-2">
+              <legend className="text-xs font-semibold text-[var(--text-primary)]">
+                Color Theme (WCAG AA Verified)
+              </legend>
+              <div className="grid grid-cols-3 gap-2">
+                {(
+                  [
+                    { value: "light", label: "Light", icon: Sun },
+                    { value: "dark", label: "Dark", icon: Moon },
+                    { value: "system", label: "System", icon: Monitor },
+                  ] as const
+                ).map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <label
+                      key={item.value}
+                      htmlFor={`settings-theme-${item.value}`}
+                      className={`min-h-[48px] flex items-center justify-center gap-1.5 rounded-md border px-2 py-2 text-xs font-bold ${
+                        watchedTheme === item.value
+                          ? "border-[var(--accent-primary)] bg-[var(--accent-subtle)] text-[var(--accent-subtle-text)]"
+                          : "border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-primary)]"
+                      }`}
+                    >
+                      <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>{item.label}</span>
+                      <input
+                        id={`settings-theme-${item.value}`}
+                        type="radio"
+                        value={item.value}
+                        {...form.register("theme")}
+                        onChange={() => {
+                          form.setValue("theme", item.value);
+                          updateProfile({ theme: item.value });
+                        }}
+                        className="sr-only"
+                      />
+                    </label>
+                  );
+                })}
+              </div>
+            </fieldset>
+          </div>
+        </Card>
+
+        {/* Nutrition & Workout Targets Card */}
+        <Card className="space-y-4">
+          <div>
+            <h2 className="text-base font-bold text-[var(--text-primary)]">
+              Fixed Daily Calorie & Macro Targets
+            </h2>
+            <p className="text-xs text-[var(--text-secondary)]">
+              Workouts do not add calories back to your daily intake budget.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div>
+              <Label htmlFor="settings-kcal">Daily Calorie Target (kcal)</Label>
+              <Input
+                id="settings-kcal"
+                type="number"
+                className="tabular-nums"
+                {...form.register("calorie_target_kcal")}
+              />
+            </div>
+
+            <div>
+              <Label htmlFor="settings-rest">Default Rest Timer (sec)</Label>
+              <Input
+                id="settings-rest"
+                type="number"
+                className="tabular-nums"
+                {...form.register("default_rest_sec")}
+              />
+            </div>
+
+            <div id="timezone-section">
+              <div className="flex items-center justify-between mb-1">
+                <Label htmlFor="settings-tz" className="mb-0">
+                  Timezone (UTC Offset)
+                </Label>
+                {form.watch("timezone") !== DEFAULT_TIMEZONE && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      form.setValue("timezone", DEFAULT_TIMEZONE);
+                      updateProfile({ timezone: DEFAULT_TIMEZONE });
+                      setSavedBanner(
+                        `Timezone updated to ${formatTimezoneWithUtcOffset(DEFAULT_TIMEZONE)}.`
+                      );
+                    }}
+                    className="text-xs font-semibold text-[var(--accent-primary)] underline"
+                  >
+                    Set UTC+7
+                  </button>
+                )}
+              </div>
+              <Select
+                id="settings-tz"
+                {...form.register("timezone")}
+                onChange={(e) => {
+                  const nextTz = e.target.value;
+                  form.setValue("timezone", nextTz);
+                  updateProfile({ timezone: nextTz });
+                  setSavedBanner(
+                    `Timezone updated to ${formatTimezoneWithUtcOffset(nextTz)}.`
+                  );
+                }}
+              >
+                {tzOptions.map((tz) => (
+                  <option key={tz} value={tz}>
+                    {formatTimezoneWithUtcOffset(tz)}
+                  </option>
+                ))}
+              </Select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-3 gap-3">
+            <div>
+              <Label htmlFor="settings-p">Protein Target (g)</Label>
+              <Input
+                id="settings-p"
+                type="number"
+                className="tabular-nums"
+                {...form.register("protein_target_g")}
+              />
+            </div>
+            <div>
+              <Label htmlFor="settings-c">Carbs Target (g)</Label>
+              <Input
+                id="settings-c"
+                type="number"
+                className="tabular-nums"
+                {...form.register("carbs_target_g")}
+              />
+            </div>
+            <div>
+              <Label htmlFor="settings-f">Fat Target (g)</Label>
+              <Input
+                id="settings-f"
+                type="number"
+                className="tabular-nums"
+                {...form.register("fat_target_g")}
+              />
+            </div>
+          </div>
+
+          <div className="flex justify-end pt-2">
+            <Button type="submit" variant="primary">
+              <Check className="h-4 w-4" aria-hidden="true" />
+              <span>Save All Preferences</span>
+            </Button>
+          </div>
+        </Card>
+      </form>
+
+      {/* PWA Home Screen Installation Guide & Account Card */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <Card className="space-y-3">
+          <div className="flex items-center gap-2">
+            <Smartphone
+              className="h-5 w-5 text-[var(--accent-primary)]"
+              aria-hidden="true"
+            />
+            <h2 className="text-base font-bold text-[var(--text-primary)]">
+              Install CalGym on Home Screen (PWA)
+            </h2>
+          </div>
+          <ul className="space-y-1.5 text-xs text-[var(--text-secondary)] list-disc pl-4">
+            <li>
+              <strong className="text-[var(--text-primary)]">iOS Safari:</strong>{" "}
+              Tap the Share icon in the bottom bar, then choose{" "}
+              <strong className="text-[var(--text-primary)]">
+                Add to Home Screen
+              </strong>
+              .
+            </li>
+            <li>
+              <strong className="text-[var(--text-primary)]">
+                Android Chrome:
+              </strong>{" "}
+              Open the browser menu and tap{" "}
+              <strong className="text-[var(--text-primary)]">Install app</strong>{" "}
+              or{" "}
+              <strong className="text-[var(--text-primary)]">
+                Add to Home screen
+              </strong>
+              .
+            </li>
+          </ul>
+        </Card>
+
+        <Card className="space-y-3 flex flex-col justify-between">
+          <div>
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-base font-bold text-[var(--text-primary)]">
+                Account & Session
+              </h2>
+              <StatusTag tone={isDemoMode ? "warning" : "success"}>
+                {isDemoMode ? "Local Demo Mode" : "Supabase Auth"}
+              </StatusTag>
+            </div>
+            <p className="text-xs text-[var(--text-secondary)] mt-1">
+              Signed in as:{" "}
+              <strong className="text-[var(--text-primary)]">
+                {profile.email}
+              </strong>
+            </p>
+          </div>
+
+          <Button
+            type="button"
+            variant="danger"
+            onClick={signOutUser}
+            className="w-full sm:w-auto self-start"
+          >
+            <LogOut className="h-4 w-4" aria-hidden="true" />
+            <span>Sign Out of CalGym</span>
+          </Button>
+        </Card>
+      </div>
+    </div>
+  );
+}
