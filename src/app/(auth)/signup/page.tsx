@@ -7,6 +7,7 @@ import { AlertCircle, UserPlus } from "lucide-react";
 import { Button, Card, Input, Label } from "@/components/ui/primitives";
 import { useCalGym } from "@/lib/store";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
+import { getAuthCallbackUrl } from "@/lib/supabase/config";
 
 export default function SignupPage() {
   const router = useRouter();
@@ -57,7 +58,7 @@ export default function SignupPage() {
         email: trimmedEmail,
         password,
         options: {
-          emailRedirectTo: `${window.location.origin}/auth/callback?next=/onboarding`,
+          emailRedirectTo: getAuthCallbackUrl("/onboarding"),
         },
       });
 

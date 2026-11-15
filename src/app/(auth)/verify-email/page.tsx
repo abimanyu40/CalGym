@@ -7,6 +7,7 @@ import { MailCheck, RefreshCw, CheckCircle2, AlertCircle } from "lucide-react";
 import { Button, Card, Input, Label } from "@/components/ui/primitives";
 import { useCalGym } from "@/lib/store";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
+import { getAuthCallbackUrl } from "@/lib/supabase/config";
 
 export default function VerifyEmailPage() {
   const router = useRouter();
@@ -83,7 +84,7 @@ export default function VerifyEmailPage() {
       type: "signup",
       email: emailToUse,
       options: {
-        emailRedirectTo: `${window.location.origin}/auth/callback?next=/onboarding`,
+        emailRedirectTo: getAuthCallbackUrl("/onboarding"),
       },
     });
     if (error) {

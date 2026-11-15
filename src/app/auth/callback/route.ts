@@ -11,13 +11,26 @@ export async function GET(request: NextRequest) {
       ? next
       : "/";
 
+  const configuredSiteUrl = process.env.NEXT_PUBLIC_SITE_URL?.trim().replace(
+    /\/+$/,
+    ""
+  );
+  const forwardedHost =
+    process.env.VERCEL === "1" ? request.headers.get("x-forwarded-host") : null;
+  const forwardedProto = request.headers.get("x-forwarded-proto") ?? "https";
+  const redirectOrigin =
+    configuredSiteUrl ||
+    (forwardedHost ? `${forwardedProto}://${forwardedHost}` : origin);
+
   if (code && isSupabaseConfigured()) {
     const supabase = await createSupabaseServerClient();
     const { error } = await supabase.auth.exchangeCodeForSession(code);
     if (!error) {
-      return NextResponse.redirect(`${origin}${safeNext}`);
+      return NextResponse.redirect(`${redirectOrigin}${safeNext}`);
     }
   }
 
-  return NextResponse.redirect(`${origin}/login?error=auth_callback_failed`);
+  return NextResponse.redirect(
+    `${redirectOrigin}/login?error=auth_callback_failed`
+  );
 }

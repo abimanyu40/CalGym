@@ -32,3 +32,14 @@ export function isServiceRoleConfigured(): boolean {
       serviceKey !== "your-supabase-service-role-key"
   );
 }
+
+export function getAuthCallbackUrl(nextPath = "/onboarding"): string {
+  const configuredSiteUrl = process.env.NEXT_PUBLIC_SITE_URL?.trim().replace(
+    /\/+$/,
+    ""
+  );
+  const origin =
+    configuredSiteUrl ||
+    (typeof window !== "undefined" ? window.location.origin : "");
+  return `${origin}/auth/callback?next=${encodeURIComponent(nextPath)}`;
+}
