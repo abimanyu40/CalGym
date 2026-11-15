@@ -216,7 +216,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                         aria-label={railCollapsed ? item.label : undefined}
                         title={railCollapsed ? item.label : undefined}
                         className={cn(
-                          "min-h-[44px] flex items-center gap-3 rounded-md px-3 py-2.5 text-sm transition-colors border-l-4",
+                          "min-h-[44px] flex items-center gap-3 rounded-md px-3 py-2.5 text-sm transition-[color,background-color,border-color] duration-200 border-l-4",
                           active
                             ? "border-[var(--accent-primary)] bg-[var(--bg-muted)] font-bold text-[var(--text-primary)]"
                             : "border-transparent font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-muted)] hover:text-[var(--text-primary)]"
@@ -250,7 +250,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                         aria-label={railCollapsed ? item.label : undefined}
                         title={railCollapsed ? item.label : undefined}
                         className={cn(
-                          "min-h-[44px] flex items-center gap-3 rounded-md px-3 py-2.5 text-sm transition-colors border-l-4",
+                          "min-h-[44px] flex items-center gap-3 rounded-md px-3 py-2.5 text-sm transition-[color,background-color,border-color] duration-200 border-l-4",
                           active
                             ? "border-[var(--accent-primary)] bg-[var(--bg-muted)] font-bold text-[var(--text-primary)]"
                             : "border-transparent font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-muted)] hover:text-[var(--text-primary)]"
@@ -296,7 +296,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           aria-busy={!isReady}
           className="flex-1 w-full max-w-5xl mx-auto px-3 sm:px-4 pt-3.5 sm:pt-5 pb-24 md:pb-10"
         >
-          {children}
+          {/* Keyed by route so the stagger replays on every navigation */}
+          <div key={pathname} className="page-enter">
+            {children}
+          </div>
         </main>
       </div>
 
@@ -326,7 +329,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   prefetch={true}
                   aria-current={active ? "page" : undefined}
                   className={cn(
-                    "min-h-[52px] flex flex-col items-center justify-center rounded-md px-1 py-1 text-[11px] transition-colors border-t-2",
+                    "min-h-[52px] flex flex-col items-center justify-center rounded-md px-1 py-1 text-[11px] transition-[color,background-color,border-color,transform] duration-200 active:scale-95 border-t-2",
                     active
                       ? "border-[var(--accent-primary)] bg-[var(--bg-muted)] font-bold text-[var(--text-primary)]"
                       : "border-transparent font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"

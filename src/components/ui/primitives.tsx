@@ -27,15 +27,15 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
   ) => {
     const variants: Record<NonNullable<ButtonProps["variant"]>, string> = {
       primary:
-        "bg-[var(--accent-primary)] text-white hover:bg-[var(--accent-hover)] active:translate-y-[1px] border border-transparent font-medium",
+        "bg-[var(--accent-primary)] text-white hover:bg-[var(--accent-hover)] shadow-[var(--shadow-card)] hover:shadow-[var(--shadow-card-hover)] border border-transparent font-medium",
       secondary:
-        "bg-[var(--bg-muted)] text-[var(--text-primary)] hover:bg-[var(--border-default)] active:translate-y-[1px] border border-[var(--border-strong)] font-medium",
+        "bg-[var(--bg-muted)] text-[var(--text-primary)] hover:bg-[var(--border-default)] border border-[var(--border-strong)] font-medium",
       outline:
-        "bg-transparent text-[var(--text-primary)] hover:bg-[var(--bg-muted)] active:translate-y-[1px] border border-[var(--border-strong)] font-medium",
+        "bg-transparent text-[var(--text-primary)] hover:bg-[var(--bg-muted)] border border-[var(--border-strong)] font-medium",
       ghost:
-        "bg-transparent text-[var(--text-primary)] hover:bg-[var(--bg-muted)] active:translate-y-[1px] border border-transparent font-medium",
+        "bg-transparent text-[var(--text-primary)] hover:bg-[var(--bg-muted)] border border-transparent font-medium",
       danger:
-        "bg-[var(--status-danger)] text-white hover:opacity-90 active:translate-y-[1px] border border-transparent font-medium",
+        "bg-[var(--status-danger)] text-white hover:opacity-90 border border-transparent font-medium",
     };
 
     // R-03: Minimum 44px height on interactive controls for reliable mobile thumb tap targets
@@ -50,7 +50,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
         ref={ref}
         type={type}
         className={cn(
-          "inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-50",
+          "inline-flex items-center justify-center gap-2 transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-150 ease-out enabled:active:scale-[0.97] disabled:opacity-50",
           variants[variant],
           sizes[size],
           className
@@ -149,7 +149,7 @@ export const Input = React.forwardRef<
       type={type}
       disabled={disabled}
       className={cn(
-        "w-full min-h-[44px] rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-2 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] disabled:opacity-50",
+        "w-full min-h-[44px] rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-2 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] transition-[border-color,box-shadow] duration-150 enabled:hover:border-[var(--text-secondary)] focus:border-[var(--accent-primary)] disabled:opacity-50",
         className
       )}
       {...props}
@@ -166,7 +166,7 @@ export const Select = React.forwardRef<
     <select
       ref={ref}
       className={cn(
-        "w-full min-h-[44px] rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-2 text-sm text-[var(--text-primary)] disabled:opacity-50",
+        "w-full min-h-[44px] rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-2 text-sm text-[var(--text-primary)] transition-[border-color,box-shadow] duration-150 enabled:hover:border-[var(--text-secondary)] focus:border-[var(--accent-primary)] disabled:opacity-50",
         className
       )}
       {...props}
@@ -203,7 +203,7 @@ export function Card({
   return (
     <div
       className={cn(
-        "rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] p-3.5 sm:p-5",
+        "rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] p-3.5 sm:p-5 shadow-[var(--shadow-card)] transition-[box-shadow,border-color] duration-200",
         className
       )}
       {...props}
@@ -282,12 +282,12 @@ export function ModalDialog({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 p-0 sm:p-4"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 p-0 sm:p-4 animate-fade-in"
       role="dialog"
       aria-modal="true"
       aria-labelledby="modal-dialog-title"
     >
-      <div className="w-full max-w-xl max-h-[90dvh] overflow-y-auto rounded-t-lg sm:rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] p-4 sm:p-6">
+      <div className="w-full max-w-xl max-h-[90dvh] overflow-y-auto rounded-t-lg sm:rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] p-4 sm:p-6 shadow-[var(--shadow-overlay)] animate-sheet-up">
         <div className="flex items-start justify-between gap-4 border-b border-[var(--border-default)] pb-3 mb-4">
           <div>
             <h2

@@ -309,7 +309,7 @@ export default function TodayDashboardPage() {
         {/* Calorie bar */}
         <div className="h-3 w-full rounded bg-[var(--bg-muted)] overflow-hidden border border-[var(--border-default)]">
           <div
-            className="h-full bg-[var(--accent-primary)] transition-all"
+            className="progress-fill h-full bg-[var(--accent-primary)]"
             style={{
               width: `${Math.min(
                 100,
@@ -364,8 +364,8 @@ export default function TodayDashboardPage() {
                 </div>
                 <div className="h-2 w-full rounded bg-[var(--bg-surface)] overflow-hidden border border-[var(--border-default)]">
                   <div
-                    className="h-full bg-[var(--accent-primary)]"
-                    style={{ width: `${pct}%` }}
+                    className="progress-fill h-full bg-[var(--accent-primary)]"
+                    style={{ width: `${pct}%`, animationDelay: "120ms" }}
                   />
                 </div>
               </div>
