@@ -9,6 +9,7 @@ import {
 } from "@/lib/ai/quota-ledger";
 
 const MAX_IMAGE_BYTES = 2 * 1024 * 1024; // 2 MB
+const MAX_REQUEST_BYTES = 3 * 1024 * 1024; // 3 MB raw JSON limit (base64 overhead)
 
 function estimateBase64Bytes(dataUrl: string): number {
   const commaIdx = dataUrl.indexOf(",");
@@ -22,9 +23,39 @@ export async function POST(request: NextRequest) {
     return auth.response;
   }
 
+  const contentLengthHeader = request.headers.get("content-length");
+  if (contentLengthHeader) {
+    const declaredLength = Number(contentLengthHeader);
+    if (Number.isFinite(declaredLength) && declaredLength > MAX_REQUEST_BYTES) {
+      return NextResponse.json(
+        {
+          error: {
+            code: "PAYLOAD_TOO_LARGE",
+            message:
+              "Meal photo exceeds the 2 MB maximum size limit. Please choose a smaller photo.",
+          },
+        },
+        { status: 413 }
+      );
+    }
+  }
+
   let body: unknown;
   try {
-    body = await request.json();
+    const rawText = await request.text();
+    if (Buffer.byteLength(rawText, "utf8") > MAX_REQUEST_BYTES) {
+      return NextResponse.json(
+        {
+          error: {
+            code: "PAYLOAD_TOO_LARGE",
+            message:
+              "Meal photo exceeds the 2 MB maximum size limit. Please choose a smaller photo.",
+          },
+        },
+        { status: 413 }
+      );
+    }
+    body = JSON.parse(rawText);
   } catch {
     return NextResponse.json(
       {

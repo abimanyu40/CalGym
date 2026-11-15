@@ -18,6 +18,8 @@ vi.mock("@/lib/supabase/server", () => ({
 
 import { GET as getQuota } from "@/app/api/ai/quota/route";
 import { POST as analyzeMeal } from "@/app/api/ai/analyze-meal/route";
+import { POST as estimateFood } from "@/app/api/ai/estimate-food/route";
+import { resetEstimateFoodRateLimiter } from "@/lib/ai/rate-limit";
 import { AIMealAnalysisResponseSchema } from "@/lib/schemas";
 import { isValidUuid, makeId } from "@/lib/store";
 
@@ -30,6 +32,7 @@ describe("AI route auth & demo cookie isolation", () => {
     process.env.NEXT_PUBLIC_SUPABASE_URL = originalUrl;
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = originalAnon;
     process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = originalPub;
+    resetEstimateFoodRateLimiter();
   });
 
   it("rejects spoofed calgym_demo_session cookie with 401 when Supabase is configured", async () => {
@@ -102,5 +105,86 @@ describe("AI route auth & demo cookie isolation", () => {
     expect(isValidUuid("draft-1731660000-abc")).toBe(false);
     expect(isValidUuid("tpl-push")).toBe(false);
     expect(isValidUuid("demo-user")).toBe(false);
+  });
+
+  it("enforces auth, payload bounds, and per-user rate limits on /api/ai/estimate-food", async () => {
+    process.env.NEXT_PUBLIC_SUPABASE_URL = "https://example.supabase.co";
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = "sb_publishable_test_key";
+
+    const unauthReq = new NextRequest("http://localhost:3000/api/ai/estimate-food", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        cookie: "calgym_demo_session=authenticated",
+      },
+      body: JSON.stringify({ foodName: "Oatmeal" }),
+    });
+    const unauthRes = await estimateFood(unauthReq);
+    expect(unauthRes.status).toBe(401);
+
+    process.env.NEXT_PUBLIC_SUPABASE_URL = "";
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = "";
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = "";
+
+    const shortReq = new NextRequest("http://localhost:3000/api/ai/estimate-food", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        cookie: "calgym_demo_session=authenticated",
+      },
+      body: JSON.stringify({ foodName: "a" }),
+    });
+    expect((await estimateFood(shortReq)).status).toBe(422);
+
+    const oversizedReq = new NextRequest("http://localhost:3000/api/ai/estimate-food", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        cookie: "calgym_demo_session=authenticated",
+      },
+      body: JSON.stringify({ foodName: "x".repeat(5000) }),
+    });
+    expect((await estimateFood(oversizedReq)).status).toBe(413);
+
+    resetEstimateFoodRateLimiter();
+    for (let i = 0; i < 20; i++) {
+      const okReq = new NextRequest("http://localhost:3000/api/ai/estimate-food", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          cookie: "calgym_demo_session=authenticated",
+        },
+        body: JSON.stringify({ foodName: "Egg whites" }),
+      });
+      expect((await estimateFood(okReq)).status).toBe(200);
+    }
+
+    const limitedReq = new NextRequest("http://localhost:3000/api/ai/estimate-food", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        cookie: "calgym_demo_session=authenticated",
+      },
+      body: JSON.stringify({ foodName: "Egg whites" }),
+    });
+    expect((await estimateFood(limitedReq)).status).toBe(429);
+  });
+
+  it("rejects oversized /api/ai/analyze-meal requests with 413 before parsing JSON", async () => {
+    process.env.NEXT_PUBLIC_SUPABASE_URL = "";
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = "";
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = "";
+
+    const hugeReq = new NextRequest("http://localhost:3000/api/ai/analyze-meal", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "content-length": String(4 * 1024 * 1024),
+        cookie: "calgym_demo_session=authenticated",
+      },
+      body: JSON.stringify({ imageBase64: "data:image/jpeg;base64,AAAA" }),
+    });
+    const res = await analyzeMeal(hugeReq);
+    expect(res.status).toBe(413);
   });
 });

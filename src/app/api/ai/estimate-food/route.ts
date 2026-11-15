@@ -1,6 +1,9 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { estimateFoodNutritionByText } from "@/lib/ai/provider";
 import { resolveAuthorizedAiUser } from "@/lib/ai/auth";
+import { consumeEstimateFoodRateLimit } from "@/lib/ai/rate-limit";
+
+const MAX_BODY_BYTES = 4096;
 
 export async function POST(request: NextRequest) {
   const auth = await resolveAuthorizedAiUser(request);
@@ -8,9 +11,49 @@ export async function POST(request: NextRequest) {
     return auth.response;
   }
 
+  if (!consumeEstimateFoodRateLimit(auth.userId)) {
+    return NextResponse.json(
+      {
+        error: {
+          code: "RATE_LIMIT_EXCEEDED",
+          message: "Too many calculation requests. Please wait a minute and try again.",
+        },
+      },
+      { status: 429 }
+    );
+  }
+
+  const contentLengthHeader = request.headers.get("content-length");
+  if (contentLengthHeader) {
+    const declaredLength = Number(contentLengthHeader);
+    if (Number.isFinite(declaredLength) && declaredLength > MAX_BODY_BYTES) {
+      return NextResponse.json(
+        {
+          error: {
+            code: "PAYLOAD_TOO_LARGE",
+            message: "Request payload is too large.",
+          },
+        },
+        { status: 413 }
+      );
+    }
+  }
+
   let body: unknown;
   try {
-    body = await request.json();
+    const rawText = await request.text();
+    if (Buffer.byteLength(rawText, "utf8") > MAX_BODY_BYTES) {
+      return NextResponse.json(
+        {
+          error: {
+            code: "PAYLOAD_TOO_LARGE",
+            message: "Request payload is too large.",
+          },
+        },
+        { status: 413 }
+      );
+    }
+    body = JSON.parse(rawText);
   } catch {
     return NextResponse.json(
       {

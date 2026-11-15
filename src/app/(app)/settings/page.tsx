@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
@@ -36,14 +36,15 @@ import {
 } from "@/lib/dates";
 
 export default function SettingsPage() {
-  const { profile, updateProfile, signOutUser, isDemoMode } = useCalGym();
+  const { profile, isReady, updateProfile, signOutUser, isDemoMode } =
+    useCalGym();
   const [savedBanner, setSavedBanner] = useState<string | null>(null);
 
   const tzOptions = getTimezoneOptions(profile.timezone);
 
   const form = useForm<SettingsInput>({
     resolver: zodResolver(SettingsSchema),
-    values: {
+    defaultValues: {
       weight_unit: profile.weight_unit,
       timezone: profile.timezone,
       calorie_target_kcal: profile.calorie_target_kcal,
@@ -54,6 +55,20 @@ export default function SettingsPage() {
       theme: profile.theme,
     },
   });
+
+  useEffect(() => {
+    if (!isReady || form.formState.isDirty) return;
+    form.reset({
+      weight_unit: profile.weight_unit,
+      timezone: profile.timezone,
+      calorie_target_kcal: profile.calorie_target_kcal,
+      protein_target_g: profile.protein_target_g,
+      carbs_target_g: profile.carbs_target_g,
+      fat_target_g: profile.fat_target_g,
+      default_rest_sec: profile.default_rest_sec,
+      theme: profile.theme,
+    });
+  }, [isReady, profile, form]);
 
   const watchedUnit = form.watch("weight_unit");
   const watchedTheme = form.watch("theme");
@@ -70,6 +85,7 @@ export default function SettingsPage() {
       ...values,
       onboarding_completed: true,
     });
+    form.reset(values);
     setSavedBanner(
       `Saved preferences: ${values.weight_unit.toUpperCase()} units, ${values.calorie_target_kcal} kcal fixed daily budget, ${values.theme} theme.`
     );
@@ -237,6 +253,11 @@ export default function SettingsPage() {
                 className="tabular-nums"
                 {...form.register("calorie_target_kcal")}
               />
+              {form.formState.errors.calorie_target_kcal && (
+                <p className="mt-1 text-xs font-medium text-[var(--status-danger)]">
+                  {form.formState.errors.calorie_target_kcal.message}
+                </p>
+              )}
             </div>
 
             <div>
@@ -247,6 +268,11 @@ export default function SettingsPage() {
                 className="tabular-nums"
                 {...form.register("default_rest_sec")}
               />
+              {form.formState.errors.default_rest_sec && (
+                <p className="mt-1 text-xs font-medium text-[var(--status-danger)]">
+                  {form.formState.errors.default_rest_sec.message}
+                </p>
+              )}
             </div>
 
             <div id="timezone-section">
@@ -300,6 +326,11 @@ export default function SettingsPage() {
                 className="tabular-nums"
                 {...form.register("protein_target_g")}
               />
+              {form.formState.errors.protein_target_g && (
+                <p className="mt-1 text-xs font-medium text-[var(--status-danger)]">
+                  {form.formState.errors.protein_target_g.message}
+                </p>
+              )}
             </div>
             <div>
               <Label htmlFor="settings-c">Carbs Target (g)</Label>
@@ -309,6 +340,11 @@ export default function SettingsPage() {
                 className="tabular-nums"
                 {...form.register("carbs_target_g")}
               />
+              {form.formState.errors.carbs_target_g && (
+                <p className="mt-1 text-xs font-medium text-[var(--status-danger)]">
+                  {form.formState.errors.carbs_target_g.message}
+                </p>
+              )}
             </div>
             <div>
               <Label htmlFor="settings-f">Fat Target (g)</Label>
@@ -318,6 +354,11 @@ export default function SettingsPage() {
                 className="tabular-nums"
                 {...form.register("fat_target_g")}
               />
+              {form.formState.errors.fat_target_g && (
+                <p className="mt-1 text-xs font-medium text-[var(--status-danger)]">
+                  {form.formState.errors.fat_target_g.message}
+                </p>
+              )}
             </div>
           </div>
 

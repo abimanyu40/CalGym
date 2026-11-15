@@ -16,6 +16,7 @@ export async function middleware(request: NextRequest) {
     pathname.startsWith("/_next") ||
     pathname.startsWith("/icons") ||
     pathname.startsWith("/exercises") ||
+    pathname.startsWith("/sounds") ||
     pathname === "/manifest.webmanifest" ||
     pathname === "/favicon.ico"
   ) {
@@ -92,11 +93,9 @@ export async function middleware(request: NextRequest) {
     },
   });
 
-  // Read session from signed cookie for 0ms route navigation; API routes and RLS enforce getUser() server-side.
   const {
-    data: { session },
-  } = await supabase.auth.getSession();
-  const user = session?.user ?? null;
+    data: { user },
+  } = await supabase.auth.getUser();
 
   if (!user) {
     if (isPublicAuthPage || isVerifyEmailPage) {
@@ -127,6 +126,6 @@ export async function middleware(request: NextRequest) {
 
 export const config = {
   matcher: [
-    "/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
+    "/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|mp3)$).*)",
   ],
 };

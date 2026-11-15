@@ -82,6 +82,9 @@ export default function VerifyEmailPage() {
     const { error } = await supabase.auth.resend({
       type: "signup",
       email: emailToUse,
+      options: {
+        emailRedirectTo: `${window.location.origin}/auth/callback?next=/onboarding`,
+      },
     });
     if (error) {
       setErrorMessage(error.message);

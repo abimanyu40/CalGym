@@ -160,13 +160,25 @@ export default function TodayDashboardPage() {
 
     const canonicalKg =
       weightUnit === "lbs" ? lbsToKg(parsedWeight) : parsedWeight;
-    const parsedBf = bodyFatInput.trim() ? Number(bodyFatInput) : null;
+    if (canonicalKg <= 0 || canonicalKg >= 500) {
+      setWeightError("Enter a realistic body weight under 500 kg.");
+      return;
+    }
+
+    let parsedBf: number | null = null;
+    if (bodyFatInput.trim()) {
+      const n = Number(bodyFatInput);
+      if (!Number.isFinite(n) || n < 2 || n > 75) {
+        setWeightError("Body fat percentage must be between 2% and 75%.");
+        return;
+      }
+      parsedBf = n;
+    }
 
     await addBodyMetric({
       log_date: todayDateStr,
       weight_kg: canonicalKg,
-      body_fat_pct:
-        parsedBf !== null && Number.isFinite(parsedBf) ? parsedBf : null,
+      body_fat_pct: parsedBf,
     });
 
     setIsWeightModalOpen(false);

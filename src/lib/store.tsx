@@ -450,9 +450,7 @@ export function CalGymProvider({ children }: { children: React.ReactNode }) {
 
     function hydrateFromLocalCache(storageKey: string, fallbackUser?: { id: string; email?: string }) {
       try {
-        const raw =
-          window.localStorage.getItem(storageKey) ??
-          window.localStorage.getItem(STORAGE_KEY);
+        const raw = window.localStorage.getItem(storageKey);
         const explicitTz =
           typeof window !== "undefined"
             ? window.localStorage.getItem("calgym_explicit_tz")
@@ -493,8 +491,12 @@ export function CalGymProvider({ children }: { children: React.ReactNode }) {
           }
           if (Array.isArray(parsed.savedFoods))
             setSavedFoods(parsed.savedFoods);
-          if (Array.isArray(parsed.templates) && parsed.templates.length > 0)
-            setTemplates(parsed.templates);
+          if (Array.isArray(parsed.templates) && parsed.templates.length > 0) {
+            const customOnly = (parsed.templates as WorkoutTemplateItem[]).filter(
+              (t) => !STARTER_TEMPLATE_IDS.has(t.id)
+            );
+            setTemplates([...DEFAULT_TEMPLATES, ...customOnly]);
+          }
           if (Array.isArray(parsed.workoutSessions)) {
             const cleanSessions = (
               parsed.workoutSessions as WorkoutSessionEntry[]
@@ -507,27 +509,7 @@ export function CalGymProvider({ children }: { children: React.ReactNode }) {
             );
           }
           if (Array.isArray(parsed.bodyMetrics)) {
-            const hadDemoEntries =
-              (Array.isArray(parsed.foodLogs) &&
-                parsed.foodLogs.some((f: FoodLogEntry) =>
-                  String(f.name ?? "").includes("[DEMO SAMPLE]")
-                )) ||
-              (Array.isArray(parsed.workoutSessions) &&
-                parsed.workoutSessions.some((s: WorkoutSessionEntry) =>
-                  String(s.name ?? "").includes("[DEMO SAMPLE]")
-                ));
-            const cleanMetrics = hadDemoEntries
-              ? (parsed.bodyMetrics as BodyMetricEntry[]).filter(
-                  (m) =>
-                    !(
-                      (Number(m.weight_kg) === 76.2 &&
-                        Number(m.body_fat_pct) === 15.4) ||
-                      (Number(m.weight_kg) === 75.9 &&
-                        Number(m.body_fat_pct) === 15.2)
-                    )
-                )
-              : (parsed.bodyMetrics as BodyMetricEntry[]);
-            setBodyMetrics(cleanMetrics);
+            setBodyMetrics(parsed.bodyMetrics as BodyMetricEntry[]);
           }
           return;
         }
@@ -578,7 +560,6 @@ export function CalGymProvider({ children }: { children: React.ReactNode }) {
           tplRes,
           tplExRes,
           sessRes,
-          setsRes,
           metricsRes,
         ] = await Promise.all([
           supabase.from("profiles").select("*").eq("id", user.id).maybeSingle(),
@@ -607,11 +588,6 @@ export function CalGymProvider({ children }: { children: React.ReactNode }) {
             .order("started_at", { ascending: false })
             .limit(250),
           supabase
-            .from("workout_sets")
-            .select("*")
-            .order("created_at", { ascending: false })
-            .limit(1000),
-          supabase
             .from("body_metrics")
             .select("*")
             .order("log_date", { ascending: false })
@@ -625,7 +601,19 @@ export function CalGymProvider({ children }: { children: React.ReactNode }) {
           return;
         }
 
-        setDbSyncWarning(null);
+        const firstTableError =
+          customExRes.error ||
+          foodRes.error ||
+          savedFoodRes.error ||
+          tplRes.error ||
+          tplExRes.error ||
+          sessRes.error ||
+          metricsRes.error;
+        if (firstTableError) {
+          recordSupabaseError(firstTableError, "Partial database sync warning");
+        } else {
+          setDbSyncWarning(null);
+        }
 
         if (profileRes.data) {
           const explicitTz =
@@ -696,25 +684,29 @@ export function CalGymProvider({ children }: { children: React.ReactNode }) {
           );
         }
         if (tplRes.data && tplRes.data.length > 0) {
-          const allTplEx = tplExRes.data ?? [];
-          setTemplates(
-            tplRes.data.map((t) => ({
+          const tplExByTemplate = new Map<string, WorkoutTemplateItem["exercises"]>();
+          for (const te of tplExRes.data ?? []) {
+            const list = tplExByTemplate.get(te.template_id) ?? [];
+            list.push({
+              id: te.id,
+              exercise_id: te.exercise_id,
+              sort_order: te.sort_order,
+              target_sets: te.target_sets,
+              target_reps: te.target_reps,
+              rest_sec: te.rest_sec,
+            });
+            tplExByTemplate.set(te.template_id, list);
+          }
+          const loadedTemplates: WorkoutTemplateItem[] = tplRes.data
+            .filter((t) => !STARTER_TEMPLATE_IDS.has(t.id))
+            .map((t) => ({
               id: t.id,
               user_id: t.user_id,
               name: t.name,
               created_at: t.created_at,
-              exercises: allTplEx
-                .filter((te) => te.template_id === t.id)
-                .map((te) => ({
-                  id: te.id,
-                  exercise_id: te.exercise_id,
-                  sort_order: te.sort_order,
-                  target_sets: te.target_sets,
-                  target_reps: te.target_reps,
-                  rest_sec: te.rest_sec,
-                })),
-            }))
-          );
+              exercises: tplExByTemplate.get(t.id) ?? [],
+            }));
+          setTemplates([...DEFAULT_TEMPLATES, ...loadedTemplates]);
         }
         if (sessRes.data) {
           const demoSessIds = sessRes.data
@@ -726,21 +718,42 @@ export function CalGymProvider({ children }: { children: React.ReactNode }) {
               .delete()
               .in("id", demoSessIds);
           }
-          const allSets = (setsRes.data ?? []) as WorkoutSetEntry[];
-          const assembled = sessRes.data
-            .filter((s) => !String(s.name ?? "").includes("[DEMO SAMPLE]"))
-            .map((s) => ({
-              id: s.id,
-              user_id: s.user_id,
-              template_id: s.template_id,
-              name: s.name,
-              started_at: s.started_at,
-              ended_at: s.ended_at,
-              notes: s.notes,
-              sets: allSets
-                .filter((st) => st.session_id === s.id)
-                .sort((a, b) => a.set_number - b.set_number),
-            }));
+          const cleanSessionRows = sessRes.data.filter(
+            (s) => !String(s.name ?? "").includes("[DEMO SAMPLE]")
+          );
+          const setsBySession = new Map<string, WorkoutSetEntry[]>();
+          const sessionIds = cleanSessionRows.map((s) => s.id);
+          for (let i = 0; i < sessionIds.length; i += 100) {
+            const chunk = sessionIds.slice(i, i + 100);
+            const { data: chunkSets, error: setsErr } = await supabase
+              .from("workout_sets")
+              .select("*")
+              .in("session_id", chunk)
+              .order("set_number", { ascending: true });
+            if (setsErr) {
+              recordSupabaseError(setsErr, "Partial database sync warning");
+              break;
+            }
+            for (const st of (chunkSets ?? []) as WorkoutSetEntry[]) {
+              const bucket = setsBySession.get(st.session_id) ?? [];
+              bucket.push(st);
+              setsBySession.set(st.session_id, bucket);
+            }
+          }
+          if (!active) return;
+
+          const assembled = cleanSessionRows.map((s) => ({
+            id: s.id,
+            user_id: s.user_id,
+            template_id: s.template_id,
+            name: s.name,
+            started_at: s.started_at,
+            ended_at: s.ended_at,
+            notes: s.notes,
+            sets: (setsBySession.get(s.id) ?? []).sort(
+              (a, b) => a.set_number - b.set_number
+            ),
+          }));
           setWorkoutSessions(
             recomputeAllSessionPRs(assembled, [
               ...SEED_EXERCISES,
@@ -749,30 +762,13 @@ export function CalGymProvider({ children }: { children: React.ReactNode }) {
           );
         }
         if (metricsRes.data) {
-          const demoMetricIds = metricsRes.data
-            .filter(
-              (m) =>
-                (Number(m.weight_kg) === 76.2 &&
-                  Number(m.body_fat_pct) === 15.4) ||
-                (Number(m.weight_kg) === 75.9 &&
-                  Number(m.body_fat_pct) === 15.2)
-            )
-            .map((m) => m.id);
-          if (demoMetricIds.length > 0) {
-            void supabase
-              .from("body_metrics")
-              .delete()
-              .in("id", demoMetricIds);
-          }
           const sortedMetrics = (
-            metricsRes.data
-              .filter((m) => !demoMetricIds.includes(m.id))
-              .map((m) => ({
-                ...m,
-                weight_kg: Number(m.weight_kg),
-                body_fat_pct:
-                  m.body_fat_pct !== null ? Number(m.body_fat_pct) : null,
-              })) as BodyMetricEntry[]
+            metricsRes.data.map((m) => ({
+              ...m,
+              weight_kg: Number(m.weight_kg),
+              body_fat_pct:
+                m.body_fat_pct !== null ? Number(m.body_fat_pct) : null,
+            })) as BodyMetricEntry[]
           ).sort((a, b) => a.log_date.localeCompare(b.log_date));
           setBodyMetrics(sortedMetrics);
         }
@@ -1199,10 +1195,10 @@ export function CalGymProvider({ children }: { children: React.ReactNode }) {
 
       const previousSession = workoutSessions.find((s) => s.id === sessionId);
       const withoutCurrent = workoutSessions.filter((s) => s.id !== sessionId);
-      const recomputed = recomputeAllSessionPRs(
-        [rawSession, ...withoutCurrent],
-        exercises
+      const sortedSessions = [rawSession, ...withoutCurrent].sort((a, b) =>
+        b.started_at.localeCompare(a.started_at)
       );
+      const recomputed = recomputeAllSessionPRs(sortedSessions, exercises);
       const savedResult =
         recomputed.find((s) => s.id === sessionId) ?? rawSession;
 

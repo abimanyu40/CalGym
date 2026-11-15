@@ -399,12 +399,16 @@ export async function estimateFoodNutritionByText(
     if (
       Number.isFinite(kcal) &&
       kcal >= 0 &&
+      kcal <= 10000 &&
       Number.isFinite(p) &&
       p >= 0 &&
+      p <= 1000 &&
       Number.isFinite(c) &&
       c >= 0 &&
+      c <= 1500 &&
       Number.isFinite(f) &&
-      f >= 0
+      f >= 0 &&
+      f <= 1000
     ) {
       return {
         calories_kcal: Math.round(kcal),

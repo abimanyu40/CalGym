@@ -1,5 +1,10 @@
 import { describe, it, expect, vi } from "vitest";
-import { analyzeMealPhotoWithAI, AIProviderError } from "@/lib/ai/provider";
+import {
+  analyzeMealPhotoWithAI,
+  AIProviderError,
+  estimateFoodFromLocalDictionary,
+  estimateFoodNutritionByText,
+} from "@/lib/ai/provider";
 
 describe("AI Vision provider module (OpenAI-compatible /v1/chat/completions)", () => {
   it("calls /chat/completions with base64 image and parses structured food JSON", async () => {
@@ -105,5 +110,79 @@ describe("AI Vision provider module (OpenAI-compatible /v1/chat/completions)", (
       code: "CONFIG_MISSING",
       shouldRefundQuota: true,
     });
+  });
+
+  it("matches local food dictionary keywords and returns default fallback for unknown foods", () => {
+    const salmon100 = estimateFoodFromLocalDictionary("100g Salmon");
+    expect(salmon100.source).toBe("dictionary");
+    expect(salmon100.calories_kcal).toBe(208);
+    expect(salmon100.protein_g).toBe(20);
+
+    const composite = estimateFoodFromLocalDictionary("salmon rice");
+    expect(composite.source).toBe("dictionary");
+    expect(composite.calories_kcal).toBe(546);
+
+    const unknown = estimateFoodFromLocalDictionary("Mystic Dragon Fruit Bowl");
+    expect(unknown.source).toBe("dictionary");
+    expect(unknown.calories_kcal).toBe(320);
+  });
+
+  it("uses AI text estimate when valid and falls back to local dictionary on extreme out-of-bounds values", async () => {
+    const validFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                calories_kcal: 420.4,
+                protein_g: 32.15,
+                carbs_g: 41.22,
+                fat_g: 12.88,
+              }),
+            },
+          },
+        ],
+      }),
+    });
+
+    const valid = await estimateFoodNutritionByText("teriyaki chicken bowl", {
+      baseUrl: "https://api.example.com/v1",
+      apiKey: "test-key",
+      fetchImpl: validFetch as unknown as typeof fetch,
+    });
+    expect(valid).toEqual({
+      calories_kcal: 420,
+      protein_g: 32.2,
+      carbs_g: 41.2,
+      fat_g: 12.9,
+      source: "ai",
+    });
+
+    const rogueFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                calories_kcal: 99999,
+                protein_g: 25,
+                carbs_g: 20,
+                fat_g: 10,
+              }),
+            },
+          },
+        ],
+      }),
+    });
+
+    const fallback = await estimateFoodNutritionByText("salmon rice", {
+      baseUrl: "https://api.example.com/v1",
+      apiKey: "test-key",
+      fetchImpl: rogueFetch as unknown as typeof fetch,
+    });
+    expect(fallback.source).toBe("dictionary");
+    expect(fallback.calories_kcal).toBe(546);
   });
 });

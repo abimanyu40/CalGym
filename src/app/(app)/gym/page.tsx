@@ -26,7 +26,7 @@ import {
   Select,
   StatusTag,
 } from "@/components/ui/primitives";
-import { useCalGym } from "@/lib/store";
+import { makeId, useCalGym } from "@/lib/store";
 import type { MuscleGroup, TrackingType } from "@/data/seed-exercises";
 import {
   formatDisplayNumber,
@@ -72,17 +72,6 @@ interface DraftExerciseBlock {
   exercise_id: string;
   rest_sec: number;
   sets: DraftSetRow[];
-}
-
-function makeDraftId(): string {
-  if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
-    return crypto.randomUUID();
-  }
-  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
-    const r = (Math.random() * 16) | 0;
-    const v = c === "x" ? r : (r & 0x3) | 0x8;
-    return v.toString(16);
-  });
 }
 
 export default function GymPage() {
@@ -249,7 +238,7 @@ export default function GymPage() {
     if (customRestDraft !== null && customRestDraft.trim() !== "") {
       const parsed = Number(customRestDraft);
       if (Number.isFinite(parsed) && parsed > 0) {
-        return Math.min(900, Math.max(5, Math.round(parsed)));
+        return Math.min(600, Math.max(15, Math.round(parsed)));
       }
     }
     return profile.default_rest_sec;
@@ -259,7 +248,7 @@ export default function GymPage() {
     rawSeconds: number,
     clearDraft: boolean = true
   ) => {
-    const clamped = Math.min(900, Math.max(5, Math.round(rawSeconds || 90)));
+    const clamped = Math.min(600, Math.max(15, Math.round(rawSeconds || 90)));
     if (clearDraft) {
       setCustomRestDraft(null);
     }
@@ -275,7 +264,7 @@ export default function GymPage() {
 
   const stepCustomRestSeconds = (delta: number) => {
     const base = effectiveRestSec;
-    const next = Math.min(900, Math.max(5, base + delta));
+    const next = Math.min(600, Math.max(15, base + delta));
     applyCustomRestSeconds(next, true);
   };
 
@@ -309,7 +298,7 @@ export default function GymPage() {
       const sets: DraftSetRow[] = Array.from({
         length: isCardio ? 1 : te.target_sets,
       }).map((_, idx) => ({
-        id: makeDraftId(),
+        id: makeId(),
         exercise_id: te.exercise_id,
         set_number: idx + 1,
         original_weight_kg: last?.weight_kg ?? null,
@@ -397,7 +386,7 @@ export default function GymPage() {
 
     const isCardio = ex.tracking_type === "cardio";
     const newRow: DraftSetRow = {
-      id: makeDraftId(),
+      id: makeId(),
       exercise_id: ex.id,
       set_number: 1,
       original_weight_kg: null,
@@ -434,7 +423,7 @@ export default function GymPage() {
           sets: [
             ...b.sets,
             {
-              id: makeDraftId(),
+              id: makeId(),
               exercise_id: b.exercise_id,
               set_number: nextSetNumber,
               original_weight_kg: lastSet?.original_weight_kg ?? null,
@@ -824,8 +813,8 @@ export default function GymPage() {
                 <div className="inline-flex items-stretch rounded-md border border-[var(--border-strong)] bg-[var(--bg-muted)] overflow-hidden focus-within:ring-2 focus-within:ring-[var(--focus-ring)]">
                   <input
                     type="number"
-                    min={5}
-                    max={900}
+                    min={15}
+                    max={600}
                     step={5}
                     aria-label="Custom rest duration in seconds"
                     value={customRestDraft ?? String(profile.default_rest_sec)}
@@ -833,7 +822,7 @@ export default function GymPage() {
                       const val = e.target.value;
                       setCustomRestDraft(val);
                       const parsed = Number(val);
-                      if (val.trim() !== "" && Number.isFinite(parsed) && parsed >= 5) {
+                      if (val.trim() !== "" && Number.isFinite(parsed) && parsed >= 15) {
                         applyCustomRestSeconds(parsed, false);
                       }
                     }}
@@ -1319,7 +1308,9 @@ export default function GymPage() {
                           )}
                         </div>
                         <p className="text-xs text-[var(--text-secondary)] font-mono mt-0.5">
-                          {new Date(sess.started_at).toLocaleString()}
+                          {new Date(sess.started_at).toLocaleString(undefined, {
+                            timeZone: profile.timezone,
+                          })}
                         </p>
                       </div>
 

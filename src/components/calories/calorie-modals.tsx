@@ -30,6 +30,33 @@ export const MEAL_SLOTS: Array<{ key: MealType; title: string }> = [
   { key: "snack", title: "Snacks" },
 ];
 
+async function lookupFoodNutrition(rawName: string) {
+  let estimate = estimateFoodFromLocalDictionary(rawName);
+  try {
+    const res = await fetch("/api/ai/estimate-food", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ foodName: rawName }),
+    });
+    if (res.ok) {
+      const data = (await res.json()) as {
+        estimate?: {
+          calories_kcal: number;
+          protein_g: number;
+          carbs_g: number;
+          fat_g: number;
+        };
+      };
+      if (data.estimate) {
+        estimate = { ...data.estimate, source: "ai" };
+      }
+    }
+  } catch {
+    // Offline or network error: use local dictionary estimate
+  }
+  return estimate;
+}
+
 export interface AiReviewModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -302,29 +329,7 @@ export function ManualFoodModal({
     setCalcHint(null);
 
     try {
-      let estimate = estimateFoodFromLocalDictionary(rawName);
-      try {
-        const res = await fetch("/api/ai/estimate-food", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ foodName: rawName }),
-        });
-        if (res.ok) {
-          const data = (await res.json()) as {
-            estimate?: {
-              calories_kcal: number;
-              protein_g: number;
-              carbs_g: number;
-              fat_g: number;
-            };
-          };
-          if (data.estimate) {
-            estimate = { ...data.estimate, source: "ai" };
-          }
-        }
-      } catch {
-        // Offline or network error: use local dictionary estimate
-      }
+      const estimate = await lookupFoodNutrition(rawName);
 
       manualForm.setValue("calories_kcal", estimate.calories_kcal, {
         shouldValidate: true,
@@ -390,6 +395,11 @@ export function ManualFoodModal({
               className="tabular-nums"
               {...manualForm.register("servings")}
             />
+            {manualForm.formState.errors.servings && (
+              <p className="mt-1 text-xs font-medium text-[var(--status-danger)]">
+                {manualForm.formState.errors.servings.message}
+              </p>
+            )}
           </div>
         </div>
 
@@ -447,6 +457,11 @@ export function ManualFoodModal({
               className="tabular-nums"
               {...manualForm.register("calories_kcal")}
             />
+            {manualForm.formState.errors.calories_kcal && (
+              <p className="mt-1 text-xs font-medium text-[var(--status-danger)]">
+                {manualForm.formState.errors.calories_kcal.message}
+              </p>
+            )}
           </div>
           <div>
             <Label htmlFor="manual-protein">Protein (g)</Label>
@@ -457,6 +472,11 @@ export function ManualFoodModal({
               className="tabular-nums"
               {...manualForm.register("protein_g")}
             />
+            {manualForm.formState.errors.protein_g && (
+              <p className="mt-1 text-xs font-medium text-[var(--status-danger)]">
+                {manualForm.formState.errors.protein_g.message}
+              </p>
+            )}
           </div>
           <div>
             <Label htmlFor="manual-carbs">Carbs (g)</Label>
@@ -467,6 +487,11 @@ export function ManualFoodModal({
               className="tabular-nums"
               {...manualForm.register("carbs_g")}
             />
+            {manualForm.formState.errors.carbs_g && (
+              <p className="mt-1 text-xs font-medium text-[var(--status-danger)]">
+                {manualForm.formState.errors.carbs_g.message}
+              </p>
+            )}
           </div>
           <div>
             <Label htmlFor="manual-fat">Fat (g)</Label>
@@ -477,6 +502,11 @@ export function ManualFoodModal({
               className="tabular-nums"
               {...manualForm.register("fat_g")}
             />
+            {manualForm.formState.errors.fat_g && (
+              <p className="mt-1 text-xs font-medium text-[var(--status-danger)]">
+                {manualForm.formState.errors.fat_g.message}
+              </p>
+            )}
           </div>
         </div>
 
@@ -558,29 +588,7 @@ export function SavedFoodModal({
     savedFoodForm.clearErrors("name");
     setIsCalculatingSaved(true);
     try {
-      let estimate = estimateFoodFromLocalDictionary(rawName);
-      try {
-        const res = await fetch("/api/ai/estimate-food", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ foodName: rawName }),
-        });
-        if (res.ok) {
-          const data = (await res.json()) as {
-            estimate?: {
-              calories_kcal: number;
-              protein_g: number;
-              carbs_g: number;
-              fat_g: number;
-            };
-          };
-          if (data.estimate) {
-            estimate = { ...data.estimate, source: "ai" };
-          }
-        }
-      } catch {
-        // Offline or network error: use local dictionary estimate
-      }
+      const estimate = await lookupFoodNutrition(rawName);
 
       savedFoodForm.setValue("calories_kcal", estimate.calories_kcal, {
         shouldValidate: true,
@@ -657,6 +665,11 @@ export function SavedFoodModal({
               placeholder="e.g., 1 scoop (32g)"
               {...savedFoodForm.register("serving_label")}
             />
+            {savedFoodForm.formState.errors.serving_label && (
+              <p className="mt-1 text-xs font-medium text-[var(--status-danger)]">
+                {savedFoodForm.formState.errors.serving_label.message}
+              </p>
+            )}
           </div>
         </div>
 
@@ -669,6 +682,11 @@ export function SavedFoodModal({
               className="tabular-nums"
               {...savedFoodForm.register("calories_kcal")}
             />
+            {savedFoodForm.formState.errors.calories_kcal && (
+              <p className="mt-1 text-xs font-medium text-[var(--status-danger)]">
+                {savedFoodForm.formState.errors.calories_kcal.message}
+              </p>
+            )}
           </div>
           <div>
             <Label htmlFor="sf-p">Protein (g)</Label>
@@ -679,6 +697,11 @@ export function SavedFoodModal({
               className="tabular-nums"
               {...savedFoodForm.register("protein_g")}
             />
+            {savedFoodForm.formState.errors.protein_g && (
+              <p className="mt-1 text-xs font-medium text-[var(--status-danger)]">
+                {savedFoodForm.formState.errors.protein_g.message}
+              </p>
+            )}
           </div>
           <div>
             <Label htmlFor="sf-c">Carbs (g)</Label>
@@ -689,6 +712,11 @@ export function SavedFoodModal({
               className="tabular-nums"
               {...savedFoodForm.register("carbs_g")}
             />
+            {savedFoodForm.formState.errors.carbs_g && (
+              <p className="mt-1 text-xs font-medium text-[var(--status-danger)]">
+                {savedFoodForm.formState.errors.carbs_g.message}
+              </p>
+            )}
           </div>
           <div>
             <Label htmlFor="sf-f">Fat (g)</Label>
@@ -699,6 +727,11 @@ export function SavedFoodModal({
               className="tabular-nums"
               {...savedFoodForm.register("fat_g")}
             />
+            {savedFoodForm.formState.errors.fat_g && (
+              <p className="mt-1 text-xs font-medium text-[var(--status-danger)]">
+                {savedFoodForm.formState.errors.fat_g.message}
+              </p>
+            )}
           </div>
         </div>
 
