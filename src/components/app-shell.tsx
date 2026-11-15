@@ -14,8 +14,12 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Database,
+  Timer,
+  X,
+  ArrowRight,
 } from "lucide-react";
 import { useCalGym } from "@/lib/store";
+import { formatClock, useActiveWorkout } from "@/lib/active-workout";
 import { getPairedDistanceUnit } from "@/lib/units";
 import { formatTimezoneWithUtcOffset } from "@/lib/dates";
 import { OfflineBanner } from "@/components/offline-banner";
@@ -48,6 +52,31 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   } = useCalGym();
   const [railCollapsed, setRailCollapsed] = useState(false);
   const [copiedGrantSql, setCopiedGrantSql] = useState(false);
+  // Dismissing the floating workout bar hides it for the current tab visit;
+  // navigating to another tab or back to Gym brings it back while the workout is active.
+  const [dismissedOnPath, setDismissedOnPath] = useState<string | null>(null);
+
+  const {
+    active: workoutActive,
+    workoutName,
+    blocks: workoutBlocks,
+    elapsedSec,
+    restRemainingSec,
+    restRunning,
+    toggleRest,
+  } = useActiveWorkout();
+
+  const totalSetsCount = workoutBlocks.reduce(
+    (acc, b) => acc + b.sets.length,
+    0
+  );
+  const completedSetsCount = workoutBlocks.reduce(
+    (acc, b) => acc + b.sets.filter((s) => s.completed).length,
+    0
+  );
+  const onGymRoute = pathname === "/gym" || pathname.startsWith("/gym/");
+  const showWorkoutOverlay =
+    workoutActive && !onGymRoute && dismissedOnPath !== pathname;
 
   const distUnit = getPairedDistanceUnit(profile.weight_unit);
 
@@ -223,7 +252,23 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                         )}
                       >
                         <Icon className="h-5 w-5 shrink-0" aria-hidden={true} />
-                        {!railCollapsed && <span>{item.label}</span>}
+                        {!railCollapsed && (
+                          <span className="flex-1 flex items-center justify-between">
+                            <span>{item.label}</span>
+                            {item.href === "/gym" && workoutActive && (
+                              <span
+                                className="inline-flex items-center gap-1 rounded-full bg-[var(--status-success-bg)] border border-[var(--status-success)] px-1.5 py-0.5 text-[10px] font-mono font-bold text-[var(--status-success)] tabular-nums"
+                                title="Workout active in background"
+                              >
+                                <span
+                                  className="h-1.5 w-1.5 rounded-full bg-[var(--status-success)] animate-pulse"
+                                  aria-hidden="true"
+                                />
+                                {formatClock(elapsedSec)}
+                              </span>
+                            )}
+                          </span>
+                        )}
                       </Link>
                     </li>
                   );
@@ -257,7 +302,23 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                         )}
                       >
                         <Icon className="h-5 w-5 shrink-0" aria-hidden={true} />
-                        {!railCollapsed && <span>{item.label}</span>}
+                        {!railCollapsed && (
+                          <span className="flex-1 flex items-center justify-between">
+                            <span>{item.label}</span>
+                            {item.href === "/gym" && workoutActive && (
+                              <span
+                                className="inline-flex items-center gap-1 rounded-full bg-[var(--status-success-bg)] border border-[var(--status-success)] px-1.5 py-0.5 text-[10px] font-mono font-bold text-[var(--status-success)] tabular-nums"
+                                title="Workout active in background"
+                              >
+                                <span
+                                  className="h-1.5 w-1.5 rounded-full bg-[var(--status-success)] animate-pulse"
+                                  aria-hidden="true"
+                                />
+                                {formatClock(elapsedSec)}
+                              </span>
+                            )}
+                          </span>
+                        )}
                       </Link>
                     </li>
                   );
@@ -294,7 +355,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <main
           id="main-content"
           aria-busy={!isReady}
-          className="flex-1 w-full max-w-5xl mx-auto px-3 sm:px-4 pt-3.5 sm:pt-5 pb-24 md:pb-10"
+          className={cn(
+            "flex-1 w-full max-w-5xl mx-auto px-3 sm:px-4 pt-3.5 sm:pt-5 md:pb-10",
+            showWorkoutOverlay ? "pb-40" : "pb-24"
+          )}
         >
           {/* Keyed by route so the stagger replays on every navigation */}
           <div key={pathname} className="page-enter">
@@ -302,6 +366,83 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
         </main>
       </div>
+
+      {/* Floating Active Workout Overlay on non-Gym tabs */}
+      {showWorkoutOverlay && (
+        <aside
+          aria-label="Active workout in progress"
+          className="fixed bottom-[68px] inset-x-3 md:inset-x-auto md:bottom-5 md:right-5 md:w-[380px] z-40 rounded-lg border border-[var(--accent-primary)] bg-[var(--bg-surface)] p-3 shadow-[var(--shadow-overlay)] animate-sheet-up"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <Link
+              href="/gym"
+              className="flex-1 min-w-0 flex items-center gap-2.5 group rounded focus:outline-none"
+            >
+              <span className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-[var(--accent-primary)] text-white">
+                <Dumbbell className="h-4 w-4" aria-hidden="true" />
+                <span
+                  className="absolute -top-1 -right-1 h-2.5 w-2.5 rounded-full bg-[var(--status-success)] ring-2 ring-[var(--bg-surface)] animate-pulse"
+                  aria-hidden="true"
+                />
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5">
+                  <span className="truncate text-xs sm:text-sm font-extrabold text-[var(--text-primary)] group-hover:text-[var(--accent-primary)] transition-colors">
+                    {workoutName || "Workout Session"}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 text-[11px] text-[var(--text-secondary)] tabular-nums">
+                  <span className="font-mono font-bold text-[var(--status-success)]">
+                    {formatClock(elapsedSec)}
+                  </span>
+                  <span aria-hidden="true">•</span>
+                  <span>
+                    {completedSetsCount}/{totalSetsCount} sets
+                  </span>
+                  {restRemainingSec > 0 && (
+                    <>
+                      <span aria-hidden="true">•</span>
+                      <span className="inline-flex items-center gap-1 font-mono font-bold text-[var(--accent-primary)]">
+                        <Timer className="h-3 w-3" aria-hidden="true" />
+                        Rest {formatClock(restRemainingSec)}
+                        {!restRunning && " (Paused)"}
+                      </span>
+                    </>
+                  )}
+                </div>
+              </div>
+            </Link>
+
+            <div className="flex items-center gap-1 shrink-0">
+              {restRemainingSec > 0 && (
+                <button
+                  type="button"
+                  onClick={toggleRest}
+                  className="min-h-[36px] rounded-md border border-[var(--border-strong)] bg-[var(--bg-muted)] px-2.5 py-1 text-[11px] font-bold text-[var(--text-primary)] hover:bg-[var(--border-default)] transition-colors"
+                >
+                  {restRunning ? "Pause" : "Resume"}
+                </button>
+              )}
+              <Link
+                href="/gym"
+                className="inline-flex min-h-[36px] items-center gap-1 rounded-md bg-[var(--accent-primary)] px-2.5 py-1 text-xs font-bold text-white hover:bg-[var(--accent-hover)] transition-colors"
+              >
+                <span>Open</span>
+                <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </Link>
+              <button
+                type="button"
+                onClick={() => setDismissedOnPath(pathname)}
+                aria-label="Hide workout overlay on this tab (workout keeps running in background)"
+                title="Hide overlay on this tab (keeps running in background)"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--bg-muted)] hover:text-[var(--text-primary)] transition-colors"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+        </aside>
+      )}
 
       {/* Footer Landmark */}
       <footer className="hidden md:block border-t border-[var(--border-default)] bg-[var(--bg-surface)] px-6 py-3 text-xs text-[var(--text-secondary)]">
@@ -335,7 +476,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       : "border-transparent font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                   )}
                 >
-                  <Icon className="h-5 w-5 mb-0.5" aria-hidden={true} />
+                  <span className="relative">
+                    <Icon className="h-5 w-5 mb-0.5" aria-hidden={true} />
+                    {item.href === "/gym" && workoutActive && (
+                      <span
+                        className="absolute -top-0.5 -right-1.5 h-2 w-2 rounded-full bg-[var(--status-success)] animate-pulse"
+                        aria-hidden="true"
+                      />
+                    )}
+                  </span>
                   <span>{item.label}</span>
                 </Link>
               </li>

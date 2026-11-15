@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useMemo, useState } from "react";
 import {
   Dumbbell,
   Play,
@@ -40,6 +40,12 @@ import {
   calculateEpley1RM,
   calculateSessionStrengthVolumeKg,
 } from "@/lib/fitness";
+import {
+  formatClock,
+  useActiveWorkout,
+  type DraftExerciseBlock,
+  type DraftSetRow,
+} from "@/lib/active-workout";
 
 const MUSCLE_GROUPS: MuscleGroup[] = [
   "Chest",
@@ -51,28 +57,6 @@ const MUSCLE_GROUPS: MuscleGroup[] = [
   "Core",
   "Cardio",
 ];
-
-interface DraftSetRow {
-  id: string;
-  exercise_id: string;
-  set_number: number;
-  original_weight_kg: number | null;
-  original_weight_display: string;
-  weight_input: string;
-  reps_input: string;
-  duration_input: string;
-  original_distance_km: number | null;
-  original_distance_display: string;
-  distance_input: string;
-  completed: boolean;
-  rest_sec: number;
-}
-
-interface DraftExerciseBlock {
-  exercise_id: string;
-  rest_sec: number;
-  sets: DraftSetRow[];
-}
 
 export default function GymPage() {
   const {
@@ -96,40 +80,34 @@ export default function GymPage() {
     "logger" | "templates" | "catalog"
   >("logger");
 
-  // Active workout logger state (starts empty initially)
-  const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
-  const [activeTemplateId, setActiveTemplateId] = useState<string | null>(null);
-  const [workoutName, setWorkoutName] = useState("Workout Session");
-  const [workoutStartedAt, setWorkoutStartedAt] = useState(() =>
-    new Date().toISOString()
-  );
-  const [workoutNotes, setWorkoutNotes] = useState("");
-  const [blocks, setBlocks] = useState<DraftExerciseBlock[]>([]);
+  // Active workout draft + timers live in a shared provider so they survive
+  // tab switches and app restarts.
+  const {
+    active: workoutActive,
+    editingSessionId,
+    activeTemplateId,
+    workoutName,
+    setWorkoutName,
+    workoutStartedAt,
+    workoutNotes,
+    blocks,
+    setBlocks,
+    startWorkout,
+    endWorkout,
+    elapsedSec,
+    restRemainingSec,
+    restRunning,
+    startRest: startRestCountdown,
+    toggleRest,
+    adjustRest,
+    resetRest,
+  } = useActiveWorkout();
   const [feedback, setFeedback] = useState<{
     tone: "success" | "error";
     text: string;
   } | null>(null);
 
-  // Built-in Rest Timer state (with Pause control and customizable rest duration)
-  const [restRemainingSec, setRestRemainingSec] = useState<number>(0);
-  const [restRunning, setRestRunning] = useState<boolean>(false);
   const [customRestDraft, setCustomRestDraft] = useState<string | null>(null);
-  const restAudioRef = useRef<HTMLAudioElement | null>(null);
-
-  const playRestDoneSound = () => {
-    try {
-      const el = restAudioRef.current;
-      if (el) {
-        el.currentTime = 0;
-        void el.play().catch(() => {});
-      } else if (typeof Audio !== "undefined") {
-        const fallback = new Audio("/sounds/rest-done.mp3");
-        void fallback.play().catch(() => {});
-      }
-    } catch {
-      // Ignore audio playback errors in headless environments
-    }
-  };
 
   // Modals
   const [isAddExerciseModalOpen, setIsAddExerciseModalOpen] = useState(false);
@@ -206,34 +184,6 @@ export default function GymPage() {
     return map;
   }, [workoutSessions, editingSessionId]);
 
-  // Rest Timer interval
-  useEffect(() => {
-    if (!restRunning || restRemainingSec <= 0) {
-      if (restRemainingSec <= 0 && restRunning) {
-        setRestRunning(false);
-      }
-      return;
-    }
-
-    const timer = setInterval(() => {
-      setRestRemainingSec((prev) => {
-        if (prev <= 1) {
-          setRestRunning(false);
-          playRestDoneSound();
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-
-    return () => clearInterval(timer);
-  }, [restRunning, restRemainingSec]);
-
-  const startRestCountdown = (seconds: number) => {
-    setRestRemainingSec(seconds);
-    setRestRunning(true);
-  };
-
   const effectiveRestSec = useMemo(() => {
     if (customRestDraft !== null && customRestDraft.trim() !== "") {
       const parsed = Number(customRestDraft);
@@ -274,12 +224,13 @@ export default function GymPage() {
   ) => {
     const tpl = templates.find((t) => t.id === templateId);
     if (!tpl) return;
-
-    setEditingSessionId(null);
-    setActiveTemplateId(tpl.id);
-    setWorkoutName(tpl.name);
-    setWorkoutStartedAt(new Date().toISOString());
-    setWorkoutNotes("");
+    if (
+      workoutActive &&
+      blocks.length > 0 &&
+      !window.confirm(`Replace your current workout with "${tpl.name}"?`)
+    ) {
+      return;
+    }
 
     const nextBlocks: DraftExerciseBlock[] = tpl.exercises.map((te) => {
       const ex = exerciseMap.get(te.exercise_id);
@@ -320,7 +271,11 @@ export default function GymPage() {
       };
     });
 
-    setBlocks(nextBlocks);
+    startWorkout({
+      activeTemplateId: tpl.id,
+      workoutName: tpl.name,
+      blocks: nextBlocks,
+    });
     if (switchTab) {
       setActiveTab("logger");
     }
@@ -329,12 +284,13 @@ export default function GymPage() {
   const loadExistingSessionForEdit = (sessionId: string) => {
     const sess = workoutSessions.find((s) => s.id === sessionId);
     if (!sess) return;
-
-    setEditingSessionId(sess.id);
-    setActiveTemplateId(sess.template_id);
-    setWorkoutName(sess.name);
-    setWorkoutStartedAt(sess.started_at);
-    setWorkoutNotes(sess.notes ?? "");
+    if (
+      workoutActive &&
+      blocks.length > 0 &&
+      !window.confirm(`Discard your current workout and edit "${sess.name}"?`)
+    ) {
+      return;
+    }
 
     const grouped = new Map<string, DraftSetRow[]>();
     for (const s of sess.sets) {
@@ -376,7 +332,14 @@ export default function GymPage() {
       })
     );
 
-    setBlocks(nextBlocks);
+    startWorkout({
+      editingSessionId: sess.id,
+      activeTemplateId: sess.template_id,
+      workoutName: sess.name,
+      workoutStartedAt: sess.started_at,
+      workoutNotes: sess.notes ?? "",
+      blocks: nextBlocks,
+    });
     setActiveTab("logger");
   };
 
@@ -401,14 +364,16 @@ export default function GymPage() {
       rest_sec: effectiveRestSec,
     };
 
-    setBlocks((prev) => [
-      ...prev,
-      {
-        exercise_id: ex.id,
-        rest_sec: effectiveRestSec,
-        sets: [newRow],
-      },
-    ]);
+    const newBlock: DraftExerciseBlock = {
+      exercise_id: ex.id,
+      rest_sec: effectiveRestSec,
+      sets: [newRow],
+    };
+    if (workoutActive) {
+      setBlocks((prev) => [...prev, newBlock]);
+    } else {
+      startWorkout({ workoutName: "Custom Session", blocks: [newBlock] });
+    }
     setIsAddExerciseModalOpen(false);
   };
 
@@ -594,21 +559,14 @@ export default function GymPage() {
       id: editingSessionId ?? undefined,
       template_id: activeTemplateId,
       name: workoutName.trim() || "Workout Session",
-      started_at: workoutStartedAt,
+      started_at: workoutStartedAt || new Date().toISOString(),
       ended_at: new Date().toISOString(),
       notes: workoutNotes.trim() || null,
       sets: flatSets,
     });
 
     const prCount = saved.sets.filter((s) => s.is_pr).length;
-    setEditingSessionId(null);
-    setActiveTemplateId(null);
-    setWorkoutName("Workout Session");
-    setWorkoutStartedAt(new Date().toISOString());
-    setWorkoutNotes("");
-    setBlocks([]);
-    setRestRunning(false);
-    setRestRemainingSec(0);
+    endWorkout();
     setFeedback({
       tone: "success",
       text: `Saved "${saved.name}" (${saved.sets.length} completed sets${
@@ -757,12 +715,6 @@ export default function GymPage() {
       )}
 
       {/* Built-in Rest Timer Control Bar (Always accessible with Pause button and customizable rest time) */}
-      <audio
-        ref={restAudioRef}
-        src="/sounds/rest-done.mp3"
-        preload="auto"
-        className="hidden"
-      />
       <Card className="border-[var(--border-strong)] bg-[var(--bg-muted)] p-3 sm:p-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
@@ -879,7 +831,7 @@ export default function GymPage() {
                 <Button
                   variant="secondary"
                   size="sm"
-                  onClick={() => setRestRunning((r) => !r)}
+                  onClick={toggleRest}
                 >
                   {restRunning ? (
                     <>
@@ -896,26 +848,21 @@ export default function GymPage() {
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={() =>
-                    setRestRemainingSec((s) => Math.max(0, s - 15))
-                  }
+                  onClick={() => adjustRest(-15)}
                 >
                   <span>-15s</span>
                 </Button>
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={() => setRestRemainingSec((s) => s + 15)}
+                  onClick={() => adjustRest(15)}
                 >
                   <span>+15s</span>
                 </Button>
                 <Button
                   variant="ghost"
                   size="sm"
-                  onClick={() => {
-                    setRestRunning(false);
-                    setRestRemainingSec(0);
-                  }}
+                  onClick={resetRest}
                 >
                   <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Reset</span>
@@ -937,11 +884,28 @@ export default function GymPage() {
 
       {/* TAB 1: LIVE WORKOUT LOGGER */}
       {activeTab === "logger" && (
-        <div className="space-y-5">
+        <div className="space-y-4 sm:space-y-5">
           <Card className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex-1 min-w-[220px]">
-                <Label htmlFor="workout-session-name">Session Title</Label>
+            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+              <div className="flex-1 min-w-[200px]">
+                <div className="flex items-center gap-2 mb-1.5">
+                  <Label htmlFor="workout-session-name" className="mb-0">
+                    Session Title
+                  </Label>
+                  {workoutActive ? (
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--status-success-bg)] border border-[var(--status-success)] px-2 py-0.5 text-[11px] font-bold text-[var(--status-success)]">
+                      <span
+                        className="h-2 w-2 rounded-full bg-[var(--status-success)] animate-pulse"
+                        aria-hidden="true"
+                      />
+                      <span>Active</span>
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center rounded-full bg-[var(--bg-muted)] border border-[var(--border-default)] px-2 py-0.5 text-[11px] font-semibold text-[var(--text-secondary)]">
+                      Not started
+                    </span>
+                  )}
+                </div>
                 <Input
                   id="workout-session-name"
                   value={workoutName}
@@ -950,45 +914,88 @@ export default function GymPage() {
                 />
               </div>
 
-              <div className="text-right tabular-nums">
-                <div className="text-xs font-semibold text-[var(--text-secondary)]">
-                  Session Strength Volume
+              <div className="grid grid-cols-2 sm:flex sm:items-center gap-3 sm:gap-5 rounded-md border border-[var(--border-default)] bg-[var(--bg-muted)] px-3.5 py-2.5 tabular-nums">
+                <div>
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                    Duration
+                  </div>
+                  <div className="text-lg sm:text-xl font-mono font-black text-[var(--text-primary)]">
+                    {workoutActive ? formatClock(elapsedSec) : "00:00"}
+                  </div>
                 </div>
-                <div className="text-2xl font-black text-[var(--text-primary)]">
-                  {formatDisplayNumber(
-                    formatWeightValue(liveStrengthVolumeKg, weightUnit)
-                  )}{" "}
-                  {weightUnit}
+                <div className="border-l border-[var(--border-default)] pl-3 sm:pl-5">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                    Volume
+                  </div>
+                  <div className="text-lg sm:text-xl font-black text-[var(--text-primary)]">
+                    {formatDisplayNumber(
+                      formatWeightValue(liveStrengthVolumeKg, weightUnit)
+                    )}{" "}
+                    <span className="text-xs font-semibold text-[var(--text-secondary)]">
+                      {weightUnit}
+                    </span>
+                  </div>
                 </div>
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 pt-1">
-              <span className="text-xs font-semibold text-[var(--text-secondary)]">
-                Load routine:
-              </span>
-              {templates.map((tpl) => (
-                <Button
-                  key={tpl.id}
-                  variant="outline"
-                  size="sm"
-                  onClick={() => loadTemplateIntoLogger(tpl.id, false)}
-                >
-                  <span>{tpl.name}</span>
-                </Button>
-              ))}
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => {
-                  setEditingSessionId(null);
-                  setActiveTemplateId(null);
-                  setWorkoutName("Custom Session");
-                  setBlocks([]);
-                }}
-              >
-                <span>Clear Session</span>
-              </Button>
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[var(--border-default)]">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-xs font-semibold text-[var(--text-secondary)] mr-1">
+                  Start routine:
+                </span>
+                {templates.map((tpl) => (
+                  <Button
+                    key={tpl.id}
+                    variant={activeTemplateId === tpl.id && workoutActive ? "primary" : "outline"}
+                    size="sm"
+                    onClick={() => loadTemplateIntoLogger(tpl.id, false)}
+                  >
+                    <span>{tpl.name}</span>
+                  </Button>
+                ))}
+              </div>
+
+              <div className="flex items-center gap-2">
+                {!workoutActive ? (
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    onClick={() =>
+                      startWorkout({
+                        workoutName: workoutName.trim() || "Workout Session",
+                        blocks,
+                      })
+                    }
+                  >
+                    <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Start Workout</span>
+                  </Button>
+                ) : (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => {
+                      if (
+                        blocks.length === 0 ||
+                        window.confirm(
+                          "Discard this active workout session and stop the timer?"
+                        )
+                      ) {
+                        endWorkout();
+                      }
+                    }}
+                  >
+                    <Trash2
+                      className="h-3.5 w-3.5 text-[var(--status-danger)]"
+                      aria-hidden="true"
+                    />
+                    <span className="text-[var(--status-danger)]">
+                      Discard Workout
+                    </span>
+                  </Button>
+                )}
+              </div>
             </div>
           </Card>
 
@@ -1000,20 +1007,40 @@ export default function GymPage() {
               />
               <div>
                 <h2 className="text-sm font-bold text-[var(--text-primary)]">
-                  No exercises in current session
+                  {workoutActive
+                    ? "Workout timer is running"
+                    : "Ready to start a workout"}
                 </h2>
                 <p className="text-xs text-[var(--text-secondary)] mt-1">
-                  Add a strength or cardio exercise below, or load one of your workout templates above.
+                  {workoutActive
+                    ? "Add your first strength or cardio exercise below, or pick a template above."
+                    : "Start an empty workout, launch a routine template above, or add an exercise to begin tracking time."}
                 </p>
               </div>
-              <Button
-                variant="primary"
-                size="sm"
-                onClick={() => setIsAddExerciseModalOpen(true)}
-              >
-                <Plus className="h-4 w-4" aria-hidden="true" />
-                <span>Add Exercise to Session</span>
-              </Button>
+              <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                {!workoutActive && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() =>
+                      startWorkout({
+                        workoutName: workoutName.trim() || "Workout Session",
+                      })
+                    }
+                  >
+                    <Play className="h-4 w-4" aria-hidden="true" />
+                    <span>Start Empty Workout</span>
+                  </Button>
+                )}
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={() => setIsAddExerciseModalOpen(true)}
+                >
+                  <Plus className="h-4 w-4" aria-hidden="true" />
+                  <span>Add Exercise</span>
+                </Button>
+              </div>
             </Card>
           ) : (
             <div className="space-y-4">
@@ -1109,13 +1136,23 @@ export default function GymPage() {
                         return (
                           <div
                             key={s.id}
-                            className="grid grid-cols-12 items-end gap-2 rounded-md border border-[var(--border-default)] bg-[var(--bg-muted)] p-2.5"
+                            className={`grid grid-cols-12 items-end gap-2 rounded-md border p-2.5 transition-colors duration-200 ${
+                              s.completed
+                                ? "border-[var(--status-success)] bg-[var(--status-success-bg)]/30"
+                                : "border-[var(--border-default)] bg-[var(--bg-muted)]"
+                            }`}
                           >
                             <div className="col-span-2 sm:col-span-1">
                               <span className="block text-[11px] font-mono font-bold text-[var(--text-secondary)]">
                                 SET
                               </span>
-                              <span className="inline-flex h-11 w-full items-center justify-center rounded bg-[var(--bg-surface)] border border-[var(--border-default)] font-mono text-sm font-bold tabular-nums">
+                              <span
+                                className={`inline-flex h-11 w-full items-center justify-center rounded border font-mono text-sm font-bold tabular-nums transition-colors duration-200 ${
+                                  s.completed
+                                    ? "border-[var(--status-success)] bg-[var(--status-success-bg)] text-[var(--status-success)]"
+                                    : "border-[var(--border-default)] bg-[var(--bg-surface)] text-[var(--text-primary)]"
+                                }`}
+                              >
                                 {String(s.set_number).padStart(2, "0")}
                               </span>
                             </div>
