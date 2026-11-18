@@ -106,7 +106,7 @@ export default function SettingsPage() {
       {savedBanner && (
         <div
           role="status"
-          className="rounded-2xl border border-[var(--status-success)] bg-[var(--status-success-bg)] p-3 text-xs sm:text-sm font-medium text-[var(--status-success)] flex items-center justify-between gap-2"
+          className="ui-popup-enter rounded-2xl border border-[var(--status-success)] bg-[var(--status-success-bg)] p-3 text-xs sm:text-sm font-medium text-[var(--status-success)] flex items-center justify-between gap-2"
         >
           <span className="inline-flex items-center gap-2">
             <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />

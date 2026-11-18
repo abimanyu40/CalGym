@@ -317,7 +317,7 @@ export default function CaloriesPage() {
       {scanBanner && (
         <div
           role={scanBanner.tone === "error" ? "alert" : "status"}
-          className={`rounded-2xl border p-3 text-xs sm:text-sm font-medium flex items-center justify-between gap-3 ${
+          className={`ui-popup-enter rounded-2xl border p-3 text-xs sm:text-sm font-medium flex items-center justify-between gap-3 ${
             scanBanner.tone === "error"
               ? "border-[var(--status-danger)] bg-[var(--status-danger-bg)] text-[var(--status-danger)]"
               : scanBanner.tone === "success"

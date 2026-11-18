@@ -976,7 +976,7 @@ export default function GymPage() {
       {feedback && (
         <div
           role={feedback.tone === "error" ? "alert" : "status"}
-          className={`rounded-2xl border p-3 text-xs sm:text-sm font-medium flex items-center justify-between gap-3 ${
+          className={`ui-popup-enter rounded-2xl border p-3 text-xs sm:text-sm font-medium flex items-center justify-between gap-3 ${
             feedback.tone === "error"
               ? "border-[var(--status-danger)] bg-[var(--status-danger-bg)] text-[var(--status-danger)]"
               : "border-[var(--status-success)] bg-[var(--status-success-bg)] text-[var(--status-success)]"
@@ -2110,8 +2110,12 @@ export default function GymPage() {
                     }
                   >
                     {exercises.map((ex) => (
-                      <option key={ex.id} value={ex.id}>
-                        {ex.name} ({ex.muscle_group})
+                      <option
+                        key={ex.id}
+                        value={ex.id}
+                        data-subtitle={`${ex.muscle_group} (${ex.equipment})`}
+                      >
+                        {ex.name}
                       </option>
                     ))}
                   </Select>

@@ -477,8 +477,12 @@ export default function HistoryPage() {
                 onChange={(e) => setSelectedExerciseId(e.target.value)}
               >
                 {strengthExercises.map((ex) => (
-                  <option key={ex.id} value={ex.id}>
-                    {ex.name} ({ex.muscle_group})
+                  <option
+                    key={ex.id}
+                    value={ex.id}
+                    data-subtitle={`${ex.muscle_group} (${ex.equipment})`}
+                  >
+                    {ex.name}
                   </option>
                 ))}
               </Select>

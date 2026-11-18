@@ -100,6 +100,52 @@ interface ActiveWorkoutClockValue {
 const ONGOING_NOTIFICATION_TAG = "calgym-workout-active";
 const REST_DONE_NOTIFICATION_TAG = "calgym-rest";
 const NOTIFICATION_ICON = "/icons/icon-192x192.png";
+const REST_DONE_SOUND_URL = "/sounds/rest-done.mp3";
+export const REST_DONE_VIBRATION_PATTERN = [300, 120, 300, 120, 500, 150, 400];
+
+export function detectAudioMimeType(bytes: Uint8Array): string {
+  if (
+    bytes.length >= 8 &&
+    bytes[4] === 0x66 &&
+    bytes[5] === 0x74 &&
+    bytes[6] === 0x79 &&
+    bytes[7] === 0x70
+  ) {
+    return "audio/mp4";
+  }
+  if (
+    bytes.length >= 4 &&
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46
+  ) {
+    return "audio/wav";
+  }
+  if (
+    bytes.length >= 4 &&
+    bytes[0] === 0x4f &&
+    bytes[1] === 0x67 &&
+    bytes[2] === 0x67 &&
+    bytes[3] === 0x53
+  ) {
+    return "audio/ogg";
+  }
+  return "audio/mpeg";
+}
+
+export function triggerRestVibration(
+  pattern: number | number[] = REST_DONE_VIBRATION_PATTERN
+): boolean {
+  if (typeof navigator === "undefined" || typeof navigator.vibrate !== "function") {
+    return false;
+  }
+  try {
+    return Boolean(navigator.vibrate(pattern));
+  } catch {
+    return false;
+  }
+}
 
 const EMPTY: PersistedWorkout = {
   active: false,
@@ -207,11 +253,11 @@ async function showAppNotification(
   }
 }
 
-async function closeOngoingWorkoutNotification(): Promise<void> {
+async function closeNotificationByTag(tag: string): Promise<void> {
   if (typeof navigator === "undefined" || !navigator.serviceWorker) return;
   try {
     const reg = await navigator.serviceWorker.getRegistration();
-    const list = await reg?.getNotifications({ tag: ONGOING_NOTIFICATION_TAG });
+    const list = await reg?.getNotifications({ tag });
     list?.forEach((n) => n.close());
   } catch {
     // Best-effort cleanup.
@@ -235,12 +281,17 @@ export function ActiveWorkoutProvider({
     () => typeof document !== "undefined" && document.visibilityState !== "visible"
   );
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const audioBlobUrlRef = useRef<string | null>(null);
+  const rawAudioBytesRef = useRef<ArrayBuffer | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const audioBufferRef = useRef<AudioBuffer | null>(null);
+  const audioDecodePromiseRef = useRef<Promise<void> | null>(null);
   const audioFetchStartedRef = useRef(false);
   const keepaliveNodeRef = useRef<AudioBufferSourceNode | null>(null);
   const scheduledNodesRef = useRef<AudioScheduledSourceNode[]>([]);
   const scheduledEndsAtRef = useRef<number | null>(null);
+  const scheduledHasCustomBufferRef = useRef(false);
+  const [audioBufferReady, setAudioBufferReady] = useState(false);
   const hydratedKeyRef = useRef<string | null>(null);
   const dismissedOngoingRef = useRef(false);
   const weightUnitRef = useRef<WeightUnit>(profile.weight_unit);
@@ -346,7 +397,7 @@ export function ActiveWorkoutProvider({
       setNow(Date.now());
       if (!hidden) {
         dismissedOngoingRef.current = false;
-        void closeOngoingWorkoutNotification();
+        void closeNotificationByTag(ONGOING_NOTIFICATION_TAG);
       }
     };
     document.addEventListener("visibilitychange", syncVisibility);
@@ -364,7 +415,7 @@ export function ActiveWorkoutProvider({
   // Keep the background workout notification updated in place for live sessions.
   useEffect(() => {
     if (!isLiveWorkout) {
-      void closeOngoingWorkoutNotification();
+      void closeNotificationByTag(ONGOING_NOTIFICATION_TAG);
       return;
     }
     if (!isHidden) return;
@@ -391,7 +442,86 @@ export function ActiveWorkoutProvider({
     restRunning,
   ]);
 
-  const stopScheduledAudio = useCallback(() => {
+  const decodeAudioBufferIfReady = useCallback(() => {
+    if (
+      audioBufferRef.current ||
+      !rawAudioBytesRef.current ||
+      !audioCtxRef.current ||
+      audioDecodePromiseRef.current
+    ) {
+      return;
+    }
+    const ctx = audioCtxRef.current;
+    const copy = rawAudioBytesRef.current.slice(0);
+    audioDecodePromiseRef.current = ctx
+      .decodeAudioData(copy)
+      .then((decoded) => {
+        if (decoded) {
+          audioBufferRef.current = decoded;
+          setAudioBufferReady(true);
+        }
+      })
+      .catch(() => {
+        // HTMLAudioElement Blob fallback or oscillator chime handles decode errors.
+      })
+      .finally(() => {
+        audioDecodePromiseRef.current = null;
+      });
+  }, []);
+
+  // Preload /sounds/rest-done.mp3 once on mount with its detected container MIME type
+  // so <audio> and Web Audio both play the uploaded sound reliably without first-run races.
+  useEffect(() => {
+    if (audioFetchStartedRef.current || typeof fetch !== "function") return;
+    audioFetchStartedRef.current = true;
+    let disposed = false;
+
+    void fetch(REST_DONE_SOUND_URL)
+      .then((res) => (res.ok ? res.arrayBuffer() : null))
+      .then((buf) => {
+        if (!buf || disposed) return;
+        rawAudioBytesRef.current = buf;
+
+        if (
+          typeof Blob !== "undefined" &&
+          typeof URL !== "undefined" &&
+          typeof URL.createObjectURL === "function"
+        ) {
+          const mimeType = detectAudioMimeType(new Uint8Array(buf));
+          const blobUrl = URL.createObjectURL(new Blob([buf], { type: mimeType }));
+          audioBlobUrlRef.current = blobUrl;
+          if (typeof Audio !== "undefined") {
+            if (!audioRef.current) {
+              const el = new Audio(blobUrl);
+              el.preload = "auto";
+              audioRef.current = el;
+            } else if (audioRef.current.paused) {
+              audioRef.current.src = blobUrl;
+              audioRef.current.preload = "auto";
+            }
+          }
+        }
+
+        decodeAudioBufferIfReady();
+      })
+      .catch(() => {
+        // Offline or network failure: chime oscillator fallback still works.
+      });
+
+    return () => {
+      disposed = true;
+      if (
+        audioBlobUrlRef.current &&
+        typeof URL !== "undefined" &&
+        typeof URL.revokeObjectURL === "function"
+      ) {
+        URL.revokeObjectURL(audioBlobUrlRef.current);
+        audioBlobUrlRef.current = null;
+      }
+    };
+  }, [decodeAudioBufferIfReady]);
+
+  const stopKeepaliveAudio = useCallback(() => {
     if (keepaliveNodeRef.current) {
       try {
         keepaliveNodeRef.current.stop();
@@ -401,6 +531,9 @@ export function ActiveWorkoutProvider({
       }
       keepaliveNodeRef.current = null;
     }
+  }, []);
+
+  const stopAlarmAudio = useCallback(() => {
     for (const node of scheduledNodesRef.current) {
       try {
         node.stop();
@@ -410,6 +543,17 @@ export function ActiveWorkoutProvider({
       }
     }
     scheduledNodesRef.current = [];
+    scheduledEndsAtRef.current = null;
+    scheduledHasCustomBufferRef.current = false;
+    const el = audioRef.current;
+    if (el && !el.paused) {
+      try {
+        el.pause();
+        el.currentTime = 0;
+      } catch {
+        // Ignore media reset errors.
+      }
+    }
   }, []);
 
   const playChimeFallback = useCallback((ctx: AudioContext, startAt: number) => {
@@ -433,12 +577,64 @@ export function ActiveWorkoutProvider({
     return created;
   }, []);
 
+  const playRestDoneSound = useCallback(() => {
+    const ctx = audioCtxRef.current;
+    const playFromContext = () => {
+      if (!ctx) return;
+      const start = () => {
+        if (audioBufferRef.current) {
+          const src = ctx.createBufferSource();
+          src.buffer = audioBufferRef.current;
+          src.connect(ctx.destination);
+          src.onended = () => {
+            scheduledNodesRef.current = scheduledNodesRef.current.filter(
+              (n) => n !== src
+            );
+          };
+          src.start(ctx.currentTime);
+          scheduledNodesRef.current = [src];
+        } else {
+          scheduledNodesRef.current = playChimeFallback(ctx, ctx.currentTime);
+        }
+      };
+      if (ctx.state === "running") {
+        start();
+      } else {
+        void ctx.resume().then(start).catch(() => {});
+      }
+    };
+
+    if (ctx && audioBufferRef.current) {
+      void ctx.resume().catch(() => {});
+      if (ctx.state === "running") {
+        try {
+          playFromContext();
+          return;
+        } catch {
+          // Fall through to HTMLAudioElement playback.
+        }
+      }
+    }
+
+    const el = audioRef.current;
+    if (el) {
+      try {
+        el.currentTime = 0;
+        void el.play().catch(playFromContext);
+        return;
+      } catch {
+        // Fall through to Web Audio playback.
+      }
+    }
+
+    playFromContext();
+  }, [playChimeFallback]);
+
   // Pre-schedule Web Audio + keepalive while rest is counting down so the
   // alarm still rings on time when the browser minimizes or throttles JS timers.
   useEffect(() => {
-    stopScheduledAudio();
+    stopKeepaliveAudio();
     if (!restRunning || state.restEndsAt === null) {
-      scheduledEndsAtRef.current = null;
       return;
     }
 
@@ -462,36 +658,62 @@ export function ActiveWorkoutProvider({
         keepalive.start();
         keepaliveNodeRef.current = keepalive;
 
-        const startAt = ctx.currentTime + delayMs / 1000;
-        if (audioBufferRef.current) {
-          const alarmSrc = ctx.createBufferSource();
-          alarmSrc.buffer = audioBufferRef.current;
-          alarmSrc.connect(ctx.destination);
-          alarmSrc.start(startAt);
-          scheduledNodesRef.current = [alarmSrc];
-        } else {
-          scheduledNodesRef.current = playChimeFallback(ctx, startAt);
+        if (delayMs > 150) {
+          const startAt = ctx.currentTime + delayMs / 1000;
+          if (audioBufferRef.current) {
+            const alarmSrc = ctx.createBufferSource();
+            alarmSrc.buffer = audioBufferRef.current;
+            alarmSrc.connect(ctx.destination);
+            alarmSrc.onended = () => {
+              scheduledNodesRef.current = scheduledNodesRef.current.filter(
+                (n) => n !== alarmSrc
+              );
+            };
+            alarmSrc.start(startAt);
+            scheduledNodesRef.current = [alarmSrc];
+            scheduledHasCustomBufferRef.current = true;
+          } else {
+            scheduledNodesRef.current = playChimeFallback(ctx, startAt);
+            scheduledHasCustomBufferRef.current = false;
+          }
+          scheduledEndsAtRef.current = endsAt;
         }
-        scheduledEndsAtRef.current = endsAt;
       } catch {
         scheduledEndsAtRef.current = null;
+        scheduledHasCustomBufferRef.current = false;
       }
     }
 
     return () => {
       window.clearTimeout(timeoutId);
-      stopScheduledAudio();
+      stopKeepaliveAudio();
+      // Keep the ringing 4.85s alarm alive when the timer ends naturally;
+      // only cancel if paused, adjusted, restarted, or reset early.
+      if (Date.now() < endsAt - 150) {
+        stopAlarmAudio();
+      }
     };
-  }, [restRunning, state.restEndsAt, stopScheduledAudio, playChimeFallback]);
+  }, [
+    restRunning,
+    state.restEndsAt,
+    audioBufferReady,
+    stopKeepaliveAudio,
+    stopAlarmAudio,
+    playChimeFallback,
+  ]);
 
-  // Rest finished: play the chime (if not already ringing via Web Audio) and show alert.
+  // Rest finished: play /sounds/rest-done.mp3, vibrate device, and post notification.
   useEffect(() => {
     if (!restRunning || (state.restEndsAt as number) > now) return;
     const finishedEndsAt = state.restEndsAt as number;
     const finishedRestDuration = state.restDurationSec;
-    const alreadyScheduledInAudioThread =
+    const customBufferAlreadyPlaying =
       scheduledEndsAtRef.current === finishedEndsAt &&
+      scheduledHasCustomBufferRef.current &&
       audioCtxRef.current?.state === "running";
+
+    scheduledEndsAtRef.current = null;
+    scheduledHasCustomBufferRef.current = false;
 
     setState((prev) => ({
       ...prev,
@@ -500,51 +722,39 @@ export function ActiveWorkoutProvider({
       restDurationSec: 0,
     }));
 
-    if (!alreadyScheduledInAudioThread) {
-      try {
-        const el = audioRef.current;
-        if (el) {
-          el.currentTime = 0;
-          void el.play().catch(() => {
-            const ctx = audioCtxRef.current;
-            if (ctx) {
-              void ctx.resume().catch(() => {});
-              playChimeFallback(ctx, ctx.currentTime);
-            }
-          });
-        } else if (audioCtxRef.current) {
-          const ctx = audioCtxRef.current;
-          void ctx.resume().catch(() => {});
-          playChimeFallback(ctx, ctx.currentTime);
+    if (!customBufferAlreadyPlaying) {
+      // Cancel any pre-scheduled fallback oscillators so the uploaded alarm plays instead.
+      for (const node of scheduledNodesRef.current) {
+        try {
+          node.stop();
+          node.disconnect();
+        } catch {
+          // Ignore already-stopped nodes.
         }
-      } catch {
-        // Audio is best-effort.
       }
+      scheduledNodesRef.current = [];
+      playRestDoneSound();
     }
 
-    try {
-      navigator.vibrate?.([250, 120, 250, 120, 400]);
-    } catch {
-      // Vibration API is best-effort.
-    }
+    triggerRestVibration(REST_DONE_VIBRATION_PATTERN);
 
-    if (typeof document !== "undefined" && document.visibilityState !== "visible") {
-      const { title, body } = buildRestDoneNotification({
-        workoutActive: state.active,
-        workoutName: state.workoutName,
-        elapsedSec,
-        restDurationSec: finishedRestDuration,
-      });
-      void showAppNotification(title, {
-        body,
-        icon: NOTIFICATION_ICON,
-        tag: REST_DONE_NOTIFICATION_TAG,
-        renotify: true,
-        requireInteraction: true,
-        silent: false,
-        vibrate: [250, 120, 250, 120, 400],
-      });
-    }
+    const hiddenNow =
+      typeof document !== "undefined" && document.visibilityState !== "visible";
+    const { title, body } = buildRestDoneNotification({
+      workoutActive: state.active,
+      workoutName: state.workoutName,
+      elapsedSec,
+      restDurationSec: finishedRestDuration,
+    });
+    void showAppNotification(title, {
+      body,
+      icon: NOTIFICATION_ICON,
+      tag: REST_DONE_NOTIFICATION_TAG,
+      renotify: true,
+      requireInteraction: hiddenNow,
+      silent: false,
+      vibrate: REST_DONE_VIBRATION_PATTERN,
+    });
   }, [
     restRunning,
     state.restEndsAt,
@@ -553,7 +763,7 @@ export function ActiveWorkoutProvider({
     state.workoutName,
     elapsedSec,
     now,
-    playChimeFallback,
+    playRestDoneSound,
   ]);
 
   const makeSetter = useCallback(
@@ -582,7 +792,7 @@ export function ActiveWorkoutProvider({
   const ensureAudio = useCallback(() => {
     // Created & resumed inside a tap so mobile browsers keep audio unlocked in the background.
     if (!audioRef.current && typeof Audio !== "undefined") {
-      audioRef.current = new Audio("/sounds/rest-done.mp3");
+      audioRef.current = new Audio(audioBlobUrlRef.current ?? REST_DONE_SOUND_URL);
       audioRef.current.preload = "auto";
     }
     if (typeof window === "undefined") return;
@@ -602,19 +812,8 @@ export function ActiveWorkoutProvider({
     if (ctx.state === "suspended") {
       void ctx.resume().catch(() => {});
     }
-    if (!audioFetchStartedRef.current) {
-      audioFetchStartedRef.current = true;
-      fetch("/sounds/rest-done.mp3")
-        .then((res) => (res.ok ? res.arrayBuffer() : null))
-        .then((buf) => (buf ? ctx.decodeAudioData(buf) : null))
-        .then((decoded) => {
-          if (decoded) audioBufferRef.current = decoded;
-        })
-        .catch(() => {
-          // Chime oscillator fallback handles offline/decode failures.
-        });
-    }
-  }, []);
+    decodeAudioBufferIfReady();
+  }, [decodeAudioBufferIfReady]);
 
   const startWorkout = useCallback(
     (init?: Partial<Omit<PersistedWorkout, "active">>) => {
@@ -638,15 +837,20 @@ export function ActiveWorkoutProvider({
 
   const endWorkout = useCallback(() => {
     dismissedOngoingRef.current = false;
-    void closeOngoingWorkoutNotification();
+    stopKeepaliveAudio();
+    stopAlarmAudio();
+    void closeNotificationByTag(ONGOING_NOTIFICATION_TAG);
     setState(EMPTY);
-  }, []);
+  }, [stopKeepaliveAudio, stopAlarmAudio]);
 
   const startRest = useCallback(
     (seconds: number) => {
       ensureAudio();
+      stopAlarmAudio();
+      triggerRestVibration(25);
       dismissedOngoingRef.current = false;
       requestNotificationPermission();
+      void closeNotificationByTag(REST_DONE_NOTIFICATION_TAG);
       const t = Date.now();
       setNow(t);
       setState((prev) => ({
@@ -656,11 +860,12 @@ export function ActiveWorkoutProvider({
         restDurationSec: seconds,
       }));
     },
-    [ensureAudio]
+    [ensureAudio, stopAlarmAudio]
   );
 
   const toggleRest = useCallback(() => {
     ensureAudio();
+    stopAlarmAudio();
     const t = Date.now();
     setNow(t);
     setState((prev) =>
@@ -671,10 +876,14 @@ export function ActiveWorkoutProvider({
             restPausedSec: Math.max(0, Math.ceil((prev.restEndsAt - t) / 1000)),
           }
         : prev.restPausedSec > 0
-          ? { ...prev, restEndsAt: t + prev.restPausedSec * 1000, restPausedSec: 0 }
+          ? {
+              ...prev,
+              restEndsAt: t + prev.restPausedSec * 1000,
+              restPausedSec: 0,
+            }
           : prev
     );
-  }, [ensureAudio]);
+  }, [ensureAudio, stopAlarmAudio]);
 
   const adjustRest = useCallback((deltaSec: number) => {
     setState((prev) => {
@@ -695,13 +904,14 @@ export function ActiveWorkoutProvider({
   }, []);
 
   const resetRest = useCallback(() => {
+    stopAlarmAudio();
     setState((prev) => ({
       ...prev,
       restEndsAt: null,
       restPausedSec: 0,
       restDurationSec: 0,
     }));
-  }, []);
+  }, [stopAlarmAudio]);
 
   const value = useMemo<ActiveWorkoutContextValue>(
     () => ({

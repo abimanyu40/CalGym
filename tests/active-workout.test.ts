@@ -1,13 +1,17 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   buildActiveWorkoutNotification,
   buildRestDoneNotification,
   computeEndedAtFromDurationSec,
   convertDraftBlocksUnit,
+  detectAudioMimeType,
   formatClock,
   getLoggedDurationSec,
+  REST_DONE_VIBRATION_PATTERN,
+  triggerRestVibration,
   type DraftExerciseBlock,
 } from "../src/lib/active-workout";
+import { parseSelectOptionLabel } from "../src/components/ui/primitives";
 
 describe("formatClock", () => {
   it("formats seconds under an hour as MM:SS", () => {
@@ -200,5 +204,95 @@ describe("convertDraftBlocksUnit", () => {
     expect(backToKg[0].sets[0].weight_input).toBe("45.4");
     expect(backToKg[0].sets[1].weight_input).toBe("60");
     expect(backToKg[0].sets[1].distance_input).toBe("5");
+  });
+});
+
+describe("rest timer audio and vibration helpers", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("detects audio container MIME types from header bytes", () => {
+    // MP4/DASH container (`ftypdash`, matching public/sounds/rest-done.mp3)
+    const mp4Bytes = new Uint8Array([
+      0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x64, 0x61, 0x73, 0x68,
+    ]);
+    expect(detectAudioMimeType(mp4Bytes)).toBe("audio/mp4");
+
+    // RIFF WAVE header
+    const wavBytes = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x24, 0x00, 0x00, 0x00]);
+    expect(detectAudioMimeType(wavBytes)).toBe("audio/wav");
+
+    // Ogg container header
+    const oggBytes = new Uint8Array([0x4f, 0x67, 0x67, 0x53, 0x00, 0x02]);
+    expect(detectAudioMimeType(oggBytes)).toBe("audio/ogg");
+
+    // Raw MP3 / ID3 defaults to audio/mpeg
+    const mp3Bytes = new Uint8Array([0x49, 0x44, 0x33, 0x04, 0x00, 0x00]);
+    expect(detectAudioMimeType(mp3Bytes)).toBe("audio/mpeg");
+  });
+
+  it("triggers device vibration safely with REST_DONE_VIBRATION_PATTERN", () => {
+    expect(triggerRestVibration()).toBe(false);
+
+    const vibrateMock = vi.fn(() => true);
+    vi.stubGlobal("navigator", { vibrate: vibrateMock });
+
+    expect(triggerRestVibration()).toBe(true);
+    expect(vibrateMock).toHaveBeenCalledWith(REST_DONE_VIBRATION_PATTERN);
+
+    expect(triggerRestVibration(25)).toBe(true);
+    expect(vibrateMock).toHaveBeenCalledWith(25);
+
+    const throwingVibrate = vi.fn(() => {
+      throw new Error("Blocked");
+    });
+    vi.stubGlobal("navigator", { vibrate: throwingVibrate });
+    expect(triggerRestVibration()).toBe(false);
+  });
+});
+
+describe("parseSelectOptionLabel", () => {
+  it("uses explicit data-subtitle when provided", () => {
+    expect(
+      parseSelectOptionLabel(
+        "Barbell Bench Press",
+        "ex-1",
+        "Chest (Barbell)"
+      )
+    ).toEqual({
+      title: "Barbell Bench Press",
+      subtitle: "Chest (Barbell)",
+    });
+  });
+
+  it("splits trailing parenthetical metadata into title and subtitle", () => {
+    expect(parseSelectOptionLabel("Barbell Bench Press (Chest)", "ex-1")).toEqual({
+      title: "Barbell Bench Press",
+      subtitle: "Chest",
+    });
+    expect(parseSelectOptionLabel("Asia/Jakarta (UTC+07:00)", "Asia/Jakarta")).toEqual({
+      title: "Asia/Jakarta",
+      subtitle: "UTC+07:00",
+    });
+    expect(parseSelectOptionLabel("UTC+7 (Asia/Jakarta)", "Asia/Jakarta")).toEqual({
+      title: "UTC+7",
+      subtitle: "Asia/Jakarta",
+    });
+  });
+
+  it("maps single-line meal slot and muscle group options to helpful subtitles", () => {
+    expect(parseSelectOptionLabel("Breakfast", "breakfast")).toEqual({
+      title: "Breakfast",
+      subtitle: "Morning meal slot",
+    });
+    expect(parseSelectOptionLabel("All Muscle Groups", "All")).toEqual({
+      title: "All Muscle Groups",
+      subtitle: "Show every movement",
+    });
+    expect(parseSelectOptionLabel("Cardio", "Cardio")).toEqual({
+      title: "Cardio",
+      subtitle: "Endurance & conditioning",
+    });
   });
 });

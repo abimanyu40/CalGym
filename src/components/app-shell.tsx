@@ -79,7 +79,7 @@ function FloatingWorkoutOverlay({
   return (
     <aside
       aria-label="Active workout in progress"
-      className="fixed bottom-[calc(5.75rem+env(safe-area-inset-bottom))] inset-x-3 md:inset-x-auto md:bottom-5 md:right-5 md:w-[390px] z-40 rounded-3xl border-2 border-[var(--accent-primary)] bg-[var(--bg-surface)] p-3.5 shadow-lg"
+      className="ui-popup-enter ui-glass-floating fixed bottom-[calc(5.75rem+env(safe-area-inset-bottom))] inset-x-3 md:inset-x-auto md:bottom-5 md:right-5 md:w-[390px] z-40 rounded-3xl border-2 border-[var(--accent-primary)] p-3.5"
     >
       <div className="flex items-center justify-between gap-2">
         <Link
@@ -260,7 +260,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <div
           role="alert"
           aria-label="Database synchronization notice"
-          className="bg-[var(--bg-muted)] border-b border-[var(--status-warning)] px-3 py-2 text-xs text-[var(--text-primary)] flex flex-wrap items-center justify-between gap-2"
+          className="ui-popup-enter bg-[var(--bg-muted)] border-b border-[var(--status-warning)] px-3 py-2 text-xs text-[var(--text-primary)] flex flex-wrap items-center justify-between gap-2"
         >
           <span className="inline-flex items-center gap-1.5 font-medium">
             <Database
