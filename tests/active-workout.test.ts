@@ -7,10 +7,16 @@ import {
   detectAudioMimeType,
   formatClock,
   getLoggedDurationSec,
+  groupSessionSetRowsIntoBlocks,
   REST_DONE_VIBRATION_PATTERN,
   triggerRestVibration,
   type DraftExerciseBlock,
 } from "../src/lib/active-workout";
+import {
+  isScheduledAlarmActiveAtCompletion,
+  preloadRestDoneAudioBytes,
+  resetRestDoneAudioCacheForTests,
+} from "../src/lib/workout-alerts";
 import { parseSelectOptionLabel } from "../src/components/ui/primitives";
 
 describe("formatClock", () => {
@@ -210,6 +216,93 @@ describe("convertDraftBlocksUnit", () => {
 describe("rest timer audio and vibration helpers", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
+    resetRestDoneAudioCacheForTests();
+  });
+
+  it("shares in-flight audio preload across Strict Mode remounts and retries after failure", async () => {
+    const sampleBytes = new Uint8Array([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70]).buffer;
+    const failThenSucceed = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            setTimeout(
+              () =>
+                resolve({
+                  ok: true,
+                  arrayBuffer: async () => sampleBytes,
+                }),
+              10
+            );
+          })
+      );
+
+    // Failed preload does not poison cache
+    expect(await preloadRestDoneAudioBytes(failThenSucceed as unknown as typeof fetch)).toBeNull();
+
+    // Concurrent calls (e.g. Strict Mode double-mount) deduplicate and both resolve with audio bytes
+    const [mount1, mount2] = await Promise.all([
+      preloadRestDoneAudioBytes(failThenSucceed as unknown as typeof fetch),
+      preloadRestDoneAudioBytes(failThenSucceed as unknown as typeof fetch),
+    ]);
+    expect(mount1).toBe(sampleBytes);
+    expect(mount2).toBe(sampleBytes);
+    expect(failThenSucceed).toHaveBeenCalledTimes(2);
+
+    // Subsequent remount returns cached bytes with zero network fetches
+    const cached = await preloadRestDoneAudioBytes(failThenSucceed as unknown as typeof fetch);
+    expect(cached).toBe(sampleBytes);
+    expect(failThenSucceed).toHaveBeenCalledTimes(2);
+  });
+
+  it("detects Web Audio drift vs active scheduled alarm at rest completion", () => {
+    expect(
+      isScheduledAlarmActiveAtCompletion({
+        hasScheduledCustomBuffer: true,
+        scheduledEndsAt: 100000,
+        finishedEndsAt: 100000,
+        scheduledStartCtxTime: 92,
+        ctxState: "running",
+        ctxCurrentTime: 91.9,
+        bufferDurationSec: 4.85,
+      })
+    ).toBe(true);
+
+    // AudioContext stalled during device sleep -> trigger immediate playback instead
+    expect(
+      isScheduledAlarmActiveAtCompletion({
+        hasScheduledCustomBuffer: true,
+        scheduledEndsAt: 100000,
+        finishedEndsAt: 100000,
+        scheduledStartCtxTime: 92,
+        ctxState: "running",
+        ctxCurrentTime: 65,
+        bufferDurationSec: 4.85,
+      })
+    ).toBe(false);
+
+    // Suspended AudioContext or changed endsAt must not skip playback
+    expect(
+      isScheduledAlarmActiveAtCompletion({
+        hasScheduledCustomBuffer: true,
+        scheduledEndsAt: 100000,
+        finishedEndsAt: 100000,
+        scheduledStartCtxTime: 92,
+        ctxState: "suspended",
+        ctxCurrentTime: 92,
+      })
+    ).toBe(false);
+    expect(
+      isScheduledAlarmActiveAtCompletion({
+        hasScheduledCustomBuffer: true,
+        scheduledEndsAt: 115000,
+        finishedEndsAt: 100000,
+        scheduledStartCtxTime: 92,
+        ctxState: "running",
+        ctxCurrentTime: 92,
+      })
+    ).toBe(false);
   });
 
   it("detects audio container MIME types from header bytes", () => {
@@ -294,5 +387,42 @@ describe("parseSelectOptionLabel", () => {
       title: "Cardio",
       subtitle: "Endurance & conditioning",
     });
+  });
+});
+
+describe("groupSessionSetRowsIntoBlocks", () => {
+  it("keeps repeated blocks of the same exercise separate when reopening a logged session", () => {
+    const baseRow = {
+      original_weight_kg: 60,
+      original_weight_display: "60",
+      weight_input: "60",
+      reps_input: "8",
+      duration_input: "",
+      original_distance_km: null,
+      original_distance_display: "",
+      distance_input: "",
+      completed: true,
+      rest_sec: 90,
+    };
+
+    // Sets arrive sorted by set_number from Postgres/store-history
+    const blocks = groupSessionSetRowsIntoBlocks(
+      [
+        { ...baseRow, id: "b1-1", exercise_id: "bench", set_number: 1, created_at: "2026-11-18T10:00:00Z" },
+        { ...baseRow, id: "s-1", exercise_id: "squat", set_number: 1, created_at: "2026-11-18T10:15:00Z" },
+        { ...baseRow, id: "b2-1", exercise_id: "bench", set_number: 1, created_at: "2026-11-18T10:30:00Z" },
+        { ...baseRow, id: "b1-2", exercise_id: "bench", set_number: 2, created_at: "2026-11-18T10:01:00Z" },
+        { ...baseRow, id: "b2-2", exercise_id: "bench", set_number: 2, created_at: "2026-11-18T10:31:00Z" },
+      ],
+      90
+    );
+
+    expect(blocks).toHaveLength(3);
+    expect(blocks[0].exercise_id).toBe("bench");
+    expect(blocks[0].sets.map((s) => s.id)).toEqual(["b1-1", "b1-2"]);
+    expect(blocks[1].exercise_id).toBe("bench");
+    expect(blocks[1].sets.map((s) => s.id)).toEqual(["b2-1", "b2-2"]);
+    expect(blocks[2].exercise_id).toBe("squat");
+    expect(blocks[2].sets.map((s) => s.id)).toEqual(["s-1"]);
   });
 });

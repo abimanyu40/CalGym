@@ -8,21 +8,22 @@ import {
   Dumbbell,
   Scale,
   Award,
-  CheckCircle2,
   Utensils,
 } from "lucide-react";
 import {
   Button,
   Card,
+  FeedbackBanner,
   Input,
   Label,
+  MacroProgressRow,
   ModalDialog,
   StatusTag,
 } from "@/components/ui/primitives";
 import { useCalGym } from "@/lib/store";
 import {
   formatReadableLocalDate,
-  getLocalDayBoundaries,
+  isIsoTimestampWithinLocalDay,
 } from "@/lib/dates";
 import {
   formatDisplayNumber,
@@ -50,6 +51,7 @@ export default function TodayDashboardPage() {
   const [isWeightModalOpen, setIsWeightModalOpen] = useState(false);
   const [weightInput, setWeightInput] = useState("");
   const [weightError, setWeightError] = useState<string | null>(null);
+  const [isSavingWeight, setIsSavingWeight] = useState(false);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
 
   // Today's food logs
@@ -65,15 +67,17 @@ export default function TodayDashboardPage() {
   const remainingKcal = profile.calorie_target_kcal - consumedKcal;
 
   // Today's workout sessions filtered by user's local timezone day boundaries
-  const todayWorkouts = useMemo(() => {
-    const { startIso, endIso } = getLocalDayBoundaries(
-      todayDateStr,
-      profile.timezone
-    );
-    return workoutSessions.filter(
-      (sess) => sess.started_at >= startIso && sess.started_at <= endIso
-    );
-  }, [workoutSessions, todayDateStr, profile.timezone]);
+  const todayWorkouts = useMemo(
+    () =>
+      workoutSessions.filter((sess) =>
+        isIsoTimestampWithinLocalDay(
+          sess.started_at,
+          todayDateStr,
+          profile.timezone
+        )
+      ),
+    [workoutSessions, todayDateStr, profile.timezone]
+  );
 
   const exerciseMap = useMemo(() => {
     const m = new Map<string, (typeof exercises)[number]>();
@@ -85,22 +89,30 @@ export default function TodayDashboardPage() {
     let strengthSets = 0;
     let cardioMinutes = 0;
     let cardioDistanceKm = 0;
-    let prCount = 0;
 
-    const allEvaluableSets = todayWorkouts.flatMap((sess) =>
-      sess.sets.map((s) => {
+    const allEvaluableSets: Array<{
+      exercise_id: string;
+      tracking_type: "strength" | "cardio";
+      weight_kg: number | null;
+      reps: number | null;
+      duration_min: number | null;
+      distance_km: number | null;
+      completed: boolean;
+    }> = [];
+
+    for (const sess of todayWorkouts) {
+      for (const s of sess.sets) {
         const ex = exerciseMap.get(s.exercise_id);
         const tType = ex?.tracking_type ?? "strength";
         if (s.completed) {
           if (tType === "strength") {
             strengthSets += 1;
-            if (s.is_pr) prCount += 1;
           } else {
             cardioMinutes += s.duration_min ?? 0;
             cardioDistanceKm += s.distance_km ?? 0;
           }
         }
-        return {
+        allEvaluableSets.push({
           exercise_id: s.exercise_id,
           tracking_type: tType,
           weight_kg: s.weight_kg,
@@ -108,9 +120,9 @@ export default function TodayDashboardPage() {
           duration_min: s.duration_min,
           distance_km: s.distance_km,
           completed: s.completed,
-        };
-      })
-    );
+        });
+      }
+    }
 
     const totalVolumeKg = calculateSessionStrengthVolumeKg(allEvaluableSets);
 
@@ -120,7 +132,6 @@ export default function TodayDashboardPage() {
       totalVolumeKg,
       cardioMinutes,
       cardioDistanceKm,
-      prCount,
     };
   }, [todayWorkouts, exerciseMap]);
 
@@ -158,17 +169,27 @@ export default function TodayDashboardPage() {
       return;
     }
 
-    await addBodyMetric({
-      log_date: todayDateStr,
-      weight_kg: canonicalKg,
-    });
+    if (isSavingWeight) return;
+    setIsSavingWeight(true);
+    try {
+      await addBodyMetric({
+        log_date: todayDateStr,
+        weight_kg: canonicalKg,
+      });
 
-    setIsWeightModalOpen(false);
-    setSavedNotice(
-      `Logged ${formatDisplayNumber(
-        formatWeightValue(canonicalKg, weightUnit)
-      )} ${weightUnit} for ${todayDateStr}.`
-    );
+      setIsWeightModalOpen(false);
+      setSavedNotice(
+        `Logged ${formatDisplayNumber(
+          formatWeightValue(canonicalKg, weightUnit)
+        )} ${weightUnit} for ${todayDateStr}.`
+      );
+    } catch (err) {
+      setWeightError(
+        err instanceof Error ? err.message : "Failed to save body weight."
+      );
+    } finally {
+      setIsSavingWeight(false);
+    }
   };
 
   return (
@@ -224,22 +245,11 @@ export default function TodayDashboardPage() {
       </div>
 
       {savedNotice && (
-        <div
-          role="status"
-          className="ui-popup-enter rounded-2xl border border-[var(--status-success)] bg-[var(--status-success-bg)] p-3 text-xs font-medium text-[var(--status-success)] flex items-center justify-between gap-2"
-        >
-          <span className="inline-flex items-center gap-2">
-            <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>{savedNotice}</span>
-          </span>
-          <button
-            type="button"
-            onClick={() => setSavedNotice(null)}
-            className="ui-btn rounded-full px-3 py-1 text-xs font-semibold hover:bg-[var(--bg-surface)]/40 shrink-0"
-          >
-            Dismiss
-          </button>
-        </div>
+        <FeedbackBanner
+          tone="success"
+          text={savedNotice}
+          onDismiss={() => setSavedNotice(null)}
+        />
       )}
 
       {/* Primary Focal Point: Fixed Daily Calorie Budget */}
@@ -299,8 +309,8 @@ export default function TodayDashboardPage() {
         </div>
 
         {/* 3 Macro Progress Ledger Row */}
-        <div className="grid grid-cols-3 divide-x divide-[var(--border-default)] border-t border-[var(--border-default)] pt-3">
-          {[
+        <MacroProgressRow
+          macros={[
             {
               label: "Protein",
               shortLabel: "Protein",
@@ -319,38 +329,8 @@ export default function TodayDashboardPage() {
               current: consumedFat,
               target: profile.fat_target_g,
             },
-          ].map((macro) => {
-            const pct =
-              macro.target > 0
-                ? Math.min(100, Math.round((macro.current / macro.target) * 100))
-                : 0;
-            return (
-              <div
-                key={macro.label}
-                className="px-2 sm:px-3 first:pl-0 last:pr-0 space-y-1.5 tabular-nums"
-              >
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between text-[11px] sm:text-xs gap-0.5">
-                  <span className="font-bold text-[var(--text-primary)]">
-                    <span className="sm:hidden">{macro.shortLabel}</span>
-                    <span className="hidden sm:inline">{macro.label}</span>
-                  </span>
-                  <span className="text-[var(--text-secondary)]">
-                    <strong className="text-[var(--text-primary)]">
-                      {macro.current.toFixed(1)}g
-                    </strong>{" "}
-                    / {macro.target}g
-                  </span>
-                </div>
-                <div className="h-2 w-full rounded-full bg-[var(--bg-muted)] overflow-hidden border border-[var(--border-default)]">
-                  <div
-                    className="progress-fill h-full rounded-full bg-[var(--accent-primary)]"
-                    style={{ width: `${pct}%` }}
-                  />
-                </div>
-              </div>
-            );
-          })}
-        </div>
+          ]}
+        />
       </Card>
 
       {/* Asymmetric 2-Column Split (RHYTHM 2): Today's Workout Summary vs Today's Meal Ledger */}
@@ -574,6 +554,7 @@ export default function TodayDashboardPage() {
               id="quick-body-weight"
               type="number"
               step="0.1"
+              min={0}
               className="tabular-nums"
               value={weightInput}
               onChange={(e) => setWeightInput(e.target.value)}
@@ -586,12 +567,18 @@ export default function TodayDashboardPage() {
               type="button"
               variant="outline"
               className="w-full"
+              disabled={isSavingWeight}
               onClick={() => setIsWeightModalOpen(false)}
             >
               <span>Cancel</span>
             </Button>
-            <Button type="submit" variant="primary" className="w-full">
-              <span>Save Body Weight</span>
+            <Button
+              type="submit"
+              variant="primary"
+              className="w-full"
+              disabled={isSavingWeight}
+            >
+              <span>{isSavingWeight ? "Saving..." : "Save Body Weight"}</span>
             </Button>
           </div>
         </form>

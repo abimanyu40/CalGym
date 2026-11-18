@@ -1,23 +1,31 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useSyncExternalStore } from "react";
 import { WifiOff } from "lucide-react";
 
+function subscribeOfflineStatus(callback: () => void): () => void {
+  window.addEventListener("online", callback);
+  window.addEventListener("offline", callback);
+  return () => {
+    window.removeEventListener("online", callback);
+    window.removeEventListener("offline", callback);
+  };
+}
+
+function getOfflineSnapshot(): boolean {
+  return !navigator.onLine;
+}
+
+function getServerOfflineSnapshot(): boolean {
+  return false;
+}
+
 export function OfflineBanner() {
-  const [isOffline, setIsOffline] = useState(false);
-
-  useEffect(() => {
-    setIsOffline(!navigator.onLine);
-    const handleOnline = () => setIsOffline(false);
-    const handleOffline = () => setIsOffline(true);
-
-    window.addEventListener("online", handleOnline);
-    window.addEventListener("offline", handleOffline);
-    return () => {
-      window.removeEventListener("online", handleOnline);
-      window.removeEventListener("offline", handleOffline);
-    };
-  }, []);
+  const isOffline = useSyncExternalStore(
+    subscribeOfflineStatus,
+    getOfflineSnapshot,
+    getServerOfflineSnapshot
+  );
 
   if (!isOffline) return null;
 

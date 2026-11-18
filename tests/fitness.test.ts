@@ -188,4 +188,56 @@ describe("fitness module (Epley 1RM, volume, and strength-only PR detection)", (
     const editedMap = buildLastExerciseSetsMap(sessions, "latest-session");
     expect(getCarryoverSetForIndex(editedMap.get("bench"), 0)?.weight_kg).toBe(40);
   });
+
+  it("orders mixed timezone-offset and Z timestamps chronologically when computing strength PRs", () => {
+    const evaluated = evaluateStrengthPRs([
+      {
+        id: "set-earlier-z",
+        exercise_id: "bench",
+        tracking_type: "strength",
+        weight_kg: 110,
+        reps: 5,
+        completed: true,
+        // 10:01Z (lexicographically smaller than "17:00" below!)
+        created_at: "2026-11-18T10:01:00.000Z",
+      },
+      {
+        id: "set-earlier-offset",
+        exercise_id: "bench",
+        tracking_type: "strength",
+        weight_kg: 100,
+        reps: 5,
+        completed: true,
+        // 17:00+07:00 == 10:00Z (happened 1 minute BEFORE set-earlier-z)
+        created_at: "2026-11-18T17:00:00.000+07:00",
+      },
+    ]);
+
+    expect(evaluated.find((s) => s.id === "set-earlier-offset")?.is_pr).toBe(true);
+    expect(evaluated.find((s) => s.id === "set-earlier-z")?.is_pr).toBe(true);
+
+    // If lighter set happened second chronologically, it must not get PR
+    const reversedWeights = evaluateStrengthPRs([
+      {
+        id: "heavy-first-offset",
+        exercise_id: "bench",
+        tracking_type: "strength",
+        weight_kg: 120,
+        reps: 5,
+        completed: true,
+        created_at: "2026-11-18T17:00:00.000+07:00",
+      },
+      {
+        id: "light-second-z",
+        exercise_id: "bench",
+        tracking_type: "strength",
+        weight_kg: 100,
+        reps: 5,
+        completed: true,
+        created_at: "2026-11-18T10:01:00.000Z",
+      },
+    ]);
+    expect(reversedWeights.find((s) => s.id === "heavy-first-offset")?.is_pr).toBe(true);
+    expect(reversedWeights.find((s) => s.id === "light-second-z")?.is_pr).toBe(false);
+  });
 });

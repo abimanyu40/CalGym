@@ -1,8 +1,24 @@
 "use client";
 
-import React, { useEffect, useId, useMemo, useRef, useState } from "react";
+import React, {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+
+const emptySubscribe = () => () => {};
 import { createPortal, flushSync } from "react-dom";
-import { Check, ChevronDown, Search, X } from "lucide-react";
+import {
+  AlertCircle,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  Search,
+  X,
+} from "lucide-react";
 
 export type NavDirection = "forward" | "backward";
 
@@ -59,7 +75,7 @@ function updatePressCoordinates(e: React.PointerEvent<HTMLElement>): void {
   }
 }
 
-export interface ButtonProps
+interface ButtonProps
   extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   variant?:
     | "primary"
@@ -324,11 +340,11 @@ export const Select = React.forwardRef<
     const [isOpen, setIsOpen] = useState(false);
     const [searchQuery, setSearchQuery] = useState("");
     const [modalTitle, setModalTitle] = useState("Select Option");
-    const [canPortal, setCanPortal] = useState(false);
-
-    useEffect(() => {
-      setCanPortal(true);
-    }, []);
+    const canPortal = useSyncExternalStore(
+      emptySubscribe,
+      () => true,
+      () => false
+    );
 
     const setRefs = (node: HTMLSelectElement | null) => {
       innerRef.current = node;
@@ -714,18 +730,18 @@ export function ModalDialog({
   const descId = useId();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
   const [isRendered, setIsRendered] = useState(isOpen);
   const isProgrammaticCloseRef = useRef(false);
+  if (isOpen && !isRendered) {
+    setIsRendered(true);
+  }
+  const shouldRender = isOpen || isRendered;
 
   useEffect(() => {
-    if (isOpen) {
-      setIsRendered(true);
-    }
-  }, [isOpen]);
-
-  useEffect(() => {
-    if (!isRendered) return;
+    if (!shouldRender) return;
     const dialog = dialogRef.current;
     if (!dialog) return;
 
@@ -819,10 +835,10 @@ export function ModalDialog({
       dialog.removeEventListener("cancel", handleCancel);
       dialog.removeEventListener("close", handleClose);
     };
-  }, [isOpen, isRendered]);
+  }, [isOpen, shouldRender]);
 
   useEffect(() => {
-    if (!isRendered) return;
+    if (!shouldRender) return;
     const dialog = dialogRef.current;
     return () => {
       if (dialog?.open && typeof dialog.close === "function") {
@@ -830,9 +846,9 @@ export function ModalDialog({
         dialog.close();
       }
     };
-  }, [isRendered]);
+  }, [shouldRender]);
 
-  if (!isRendered) return null;
+  if (!shouldRender) return null;
 
   return (
     <dialog
@@ -921,5 +937,98 @@ export function ConfirmDialog({
         </div>
       </div>
     </ModalDialog>
+  );
+}
+
+export function FeedbackBanner({
+  tone,
+  text,
+  onDismiss,
+}: {
+  tone: "error" | "success" | "info";
+  text: string;
+  onDismiss: () => void;
+}) {
+  const toneClass =
+    tone === "error"
+      ? "border-[var(--status-danger)] bg-[var(--status-danger-bg)] text-[var(--status-danger)]"
+      : tone === "success"
+        ? "border-[var(--status-success)] bg-[var(--status-success-bg)] text-[var(--status-success)]"
+        : "border-[var(--border-strong)] bg-[var(--bg-muted)] text-[var(--text-primary)]";
+
+  return (
+    <div
+      role={tone === "error" ? "alert" : "status"}
+      className={`ui-popup-enter rounded-2xl border p-3 text-xs sm:text-sm font-medium flex items-center justify-between gap-3 ${toneClass}`}
+    >
+      <div className="flex items-start gap-2">
+        {tone === "error" ? (
+          <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
+        ) : (
+          <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
+        )}
+        <span>{text}</span>
+      </div>
+      <button
+        type="button"
+        onClick={onDismiss}
+        className="ui-btn rounded-full px-3 py-1 text-xs font-semibold hover:bg-[var(--bg-surface)]/40 shrink-0"
+      >
+        Dismiss
+      </button>
+    </div>
+  );
+}
+
+export function MacroProgressRow({
+  macros,
+}: {
+  macros: Array<{
+    label: string;
+    shortLabel?: string;
+    current: number;
+    target: number;
+  }>;
+}) {
+  return (
+    <div className="grid grid-cols-3 divide-x divide-[var(--border-default)] border-t border-[var(--border-default)] pt-3">
+      {macros.map((macro) => {
+        const pct =
+          macro.target > 0
+            ? Math.min(100, Math.round((macro.current / macro.target) * 100))
+            : 0;
+        return (
+          <div
+            key={macro.label}
+            className="px-2 sm:px-3 first:pl-0 last:pr-0 space-y-1.5 tabular-nums"
+          >
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between text-[11px] sm:text-xs gap-0.5">
+              <span className="font-bold text-[var(--text-primary)]">
+                {macro.shortLabel ? (
+                  <>
+                    <span className="sm:hidden">{macro.shortLabel}</span>
+                    <span className="hidden sm:inline">{macro.label}</span>
+                  </>
+                ) : (
+                  macro.label
+                )}
+              </span>
+              <span className="text-[var(--text-secondary)]">
+                <strong className="text-[var(--text-primary)]">
+                  {macro.current.toFixed(1)}g
+                </strong>{" "}
+                / {macro.target}g
+              </span>
+            </div>
+            <div className="h-2 w-full rounded-full bg-[var(--bg-muted)] overflow-hidden border border-[var(--border-default)]">
+              <div
+                className="progress-fill h-full rounded-full bg-[var(--accent-primary)]"
+                style={{ width: `${pct}%` }}
+              />
+            </div>
+          </div>
+        );
+      })}
+    </div>
   );
 }

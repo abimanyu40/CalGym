@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import { headers } from "next/headers";
 import "./globals.css";
 import { CalGymProvider } from "@/lib/store";
 
@@ -34,11 +35,13 @@ export const viewport: Viewport = {
   initialScale: 1,
 };
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  // Reading request headers lets Next.js attach the per-request CSP nonce to hydration scripts.
+  await headers();
   return (
     <html lang="en" suppressHydrationWarning>
       <body>

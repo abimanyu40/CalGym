@@ -1,6 +1,6 @@
 export const DEFAULT_TIMEZONE = "Asia/Jakarta"; // UTC+7
 
-export const COMMON_TIMEZONES = [
+const COMMON_TIMEZONES = [
   "Asia/Jakarta",
   "Asia/Bangkok",
   "Asia/Makassar",
@@ -40,7 +40,7 @@ export function getSafeTimeZone(timezone?: string | null): string {
   }
   try {
     const detected = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    if (detected && detected !== "UTC" && isValidTimeZone(detected)) {
+    if (detected && isValidTimeZone(detected)) {
       return detected;
     }
     return DEFAULT_TIMEZONE;
@@ -117,11 +117,10 @@ function getTimeZoneOffsetMs(utcInstant: Date, timezone: string): number {
   return asUtcMs - baseMs;
 }
 
-// Returns UTC ISO timestamps corresponding to 00:00:00.000 and 23:59:59.999 in the user's local timezone.
-export function getLocalDayBoundaries(
+function getLocalMidnightUtcMs(
   localDateStr: string,
-  timezone: string = "UTC"
-): { startIso: string; endIso: string } {
+  timezone: string
+): number {
   const [yearStr, monthStr, dayStr] = localDateStr.split("-");
   const y = Number(yearStr);
   const m = Number(monthStr);
@@ -131,8 +130,17 @@ export function getLocalDayBoundaries(
   const offset1 = getTimeZoneOffsetMs(approxMidnightUtc, timezone);
   const candidateStart = new Date(approxMidnightUtc.getTime() - offset1);
   const offset2 = getTimeZoneOffsetMs(candidateStart, timezone);
-  const startUtcMs = approxMidnightUtc.getTime() - offset2;
-  const endUtcMs = startUtcMs + 24 * 60 * 60 * 1000 - 1;
+  return approxMidnightUtc.getTime() - offset2;
+}
+
+// Returns UTC ISO timestamps corresponding to 00:00:00.000 and 23:59:59.999 in the user's local timezone.
+export function getLocalDayBoundaries(
+  localDateStr: string,
+  timezone: string = "UTC"
+): { startIso: string; endIso: string } {
+  const startUtcMs = getLocalMidnightUtcMs(localDateStr, timezone);
+  const nextLocalDateStr = shiftLocalDate(localDateStr, 1);
+  const endUtcMs = getLocalMidnightUtcMs(nextLocalDateStr, timezone) - 1;
 
   return {
     startIso: new Date(startUtcMs).toISOString(),
@@ -169,4 +177,28 @@ export function formatReadableLocalDate(localDateStr: string): string {
     day: "numeric",
     timeZone: "UTC",
   }).format(dt);
+}
+
+/** Chronological ISO timestamp comparator handling Postgres offsets and JS `.000Z` consistently. */
+export function compareIsoTimestampsAsc(a: string, b: string): number {
+  const msA = Date.parse(a);
+  const msB = Date.parse(b);
+  if (Number.isFinite(msA) && Number.isFinite(msB)) {
+    if (msA !== msB) return msA - msB;
+  } else if (Number.isFinite(msA) !== Number.isFinite(msB)) {
+    return Number.isFinite(msA) ? -1 : 1;
+  }
+  return a.localeCompare(b);
+}
+
+/** Checks whether an ISO timestamp falls inside the given local YYYY-MM-DD day regardless of offset formatting. */
+export function isIsoTimestampWithinLocalDay(
+  isoTimestamp: string,
+  localDateStr: string,
+  timezone: string
+): boolean {
+  const ms = Date.parse(isoTimestamp);
+  if (!Number.isFinite(ms)) return false;
+  const { startIso, endIso } = getLocalDayBoundaries(localDateStr, timezone);
+  return ms >= Date.parse(startIso) && ms <= Date.parse(endIso);
 }

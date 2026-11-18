@@ -203,5 +203,15 @@ describe("quota-ledger (atomic reserve-first and refund-on-failure)", () => {
     await expect(
       refundAiScanQuota({ userId, scanDate })
     ).rejects.toBeInstanceOf(QuotaStorageError);
+
+    try {
+      await reserveAiScanQuota({ userId, scanDate });
+    } catch (err) {
+      expect(err).toBeInstanceOf(QuotaStorageError);
+      const msg = (err as Error).message;
+      expect(msg).not.toContain("permission denied");
+      expect(msg).not.toContain("ai_scan_usage");
+      expect(msg).not.toContain("increment_ai_scan_if_under_limit");
+    }
   });
 });

@@ -22,16 +22,16 @@ alter table public.profiles enable row level security;
 
 create policy "Users can view own profile"
   on public.profiles for select
-  using (auth.uid() = id);
+  using ((select auth.uid()) = id);
 
 create policy "Users can insert own profile"
   on public.profiles for insert
-  with check (auth.uid() = id);
+  with check ((select auth.uid()) = id);
 
 create policy "Users can update own profile"
   on public.profiles for update
-  using (auth.uid() = id)
-  with check (auth.uid() = id);
+  using ((select auth.uid()) = id)
+  with check ((select auth.uid()) = id);
 
 -- Trigger to auto-create profile row on auth.users signup
 create or replace function public.handle_new_user()
@@ -46,6 +46,8 @@ begin
   return new;
 end;
 $$;
+
+revoke all on function public.handle_new_user() from public, anon, authenticated;
 
 drop trigger if exists on_auth_user_created on auth.users;
 create trigger on_auth_user_created
@@ -72,7 +74,7 @@ alter table public.ai_scan_usage enable row level security;
 
 create policy "Users can view own scan usage"
   on public.ai_scan_usage for select
-  using (auth.uid() = user_id);
+  using ((select auth.uid()) = user_id);
 
 -- Atomic RPC: Reserve 1 AI scan if under user limit and optional global limit
 create or replace function public.increment_ai_scan_if_under_limit(
@@ -181,8 +183,8 @@ alter table public.food_logs enable row level security;
 
 create policy "Users manage own food_logs"
   on public.food_logs for all
-  using (auth.uid() = user_id)
-  with check (auth.uid() = user_id);
+  using ((select auth.uid()) = user_id)
+  with check ((select auth.uid()) = user_id);
 
 -- 4. Saved Foods
 create table if not exists public.saved_foods (
@@ -197,12 +199,13 @@ create table if not exists public.saved_foods (
   created_at timestamptz not null default now()
 );
 
+create index if not exists idx_saved_foods_user_id on public.saved_foods(user_id);
 alter table public.saved_foods enable row level security;
 
 create policy "Users manage own saved_foods"
   on public.saved_foods for all
-  using (auth.uid() = user_id)
-  with check (auth.uid() = user_id);
+  using ((select auth.uid()) = user_id)
+  with check ((select auth.uid()) = user_id);
 
 -- 5. Exercises (Global seeded exercises have user_id IS NULL and is_custom = false)
 create table if not exists public.exercises (
@@ -217,24 +220,25 @@ create table if not exists public.exercises (
   created_at timestamptz not null default now()
 );
 
+create index if not exists idx_exercises_user_id on public.exercises(user_id);
 alter table public.exercises enable row level security;
 
 create policy "Users can view global and own custom exercises"
   on public.exercises for select
-  using (user_id is null or auth.uid() = user_id);
+  using (user_id is null or (select auth.uid()) = user_id);
 
 create policy "Users can insert own custom exercises"
   on public.exercises for insert
-  with check (auth.uid() = user_id and is_custom = true);
+  with check ((select auth.uid()) = user_id and is_custom = true);
 
 create policy "Users can update own custom exercises"
   on public.exercises for update
-  using (auth.uid() = user_id and is_custom = true)
-  with check (auth.uid() = user_id and is_custom = true);
+  using ((select auth.uid()) = user_id and is_custom = true)
+  with check ((select auth.uid()) = user_id and is_custom = true);
 
 create policy "Users can delete own custom exercises"
   on public.exercises for delete
-  using (auth.uid() = user_id and is_custom = true);
+  using ((select auth.uid()) = user_id and is_custom = true);
 
 -- 6. Workout Templates
 create table if not exists public.workout_templates (
@@ -244,12 +248,13 @@ create table if not exists public.workout_templates (
   created_at timestamptz not null default now()
 );
 
+create index if not exists idx_workout_templates_user_id on public.workout_templates(user_id);
 alter table public.workout_templates enable row level security;
 
 create policy "Users manage own workout_templates"
   on public.workout_templates for all
-  using (auth.uid() = user_id)
-  with check (auth.uid() = user_id);
+  using ((select auth.uid()) = user_id)
+  with check ((select auth.uid()) = user_id);
 
 -- 7. Workout Template Exercises
 create table if not exists public.workout_template_exercises (
@@ -263,12 +268,25 @@ create table if not exists public.workout_template_exercises (
   rest_sec integer not null default 90 check (rest_sec between 15 and 600)
 );
 
+create index if not exists idx_workout_template_exercises_user_id on public.workout_template_exercises(user_id);
+create index if not exists idx_workout_template_exercises_template_id on public.workout_template_exercises(template_id);
+create index if not exists idx_workout_template_exercises_exercise_id on public.workout_template_exercises(exercise_id);
 alter table public.workout_template_exercises enable row level security;
 
 create policy "Users manage own workout_template_exercises"
   on public.workout_template_exercises for all
-  using (auth.uid() = user_id)
-  with check (auth.uid() = user_id);
+  using ((select auth.uid()) = user_id)
+  with check (
+    (select auth.uid()) = user_id
+    and exists (
+      select 1 from public.workout_templates wt
+      where wt.id = template_id and wt.user_id = (select auth.uid())
+    )
+    and exists (
+      select 1 from public.exercises e
+      where e.id = exercise_id and (e.user_id is null or e.user_id = (select auth.uid()))
+    )
+  );
 
 -- 8. Workout Sessions
 create table if not exists public.workout_sessions (
@@ -282,12 +300,13 @@ create table if not exists public.workout_sessions (
 );
 
 create index if not exists idx_workout_sessions_user_started on public.workout_sessions(user_id, started_at);
+create index if not exists idx_workout_sessions_template_id on public.workout_sessions(template_id);
 alter table public.workout_sessions enable row level security;
 
 create policy "Users manage own workout_sessions"
   on public.workout_sessions for all
-  using (auth.uid() = user_id)
-  with check (auth.uid() = user_id);
+  using ((select auth.uid()) = user_id)
+  with check ((select auth.uid()) = user_id);
 
 -- 9. Workout Sets (Full precision weight_kg and distance_km)
 create table if not exists public.workout_sets (
@@ -311,12 +330,24 @@ create table if not exists public.workout_sets (
 );
 
 create index if not exists idx_workout_sets_user_exercise on public.workout_sets(user_id, exercise_id);
+create index if not exists idx_workout_sets_session_id on public.workout_sets(session_id);
+create index if not exists idx_workout_sets_exercise_id on public.workout_sets(exercise_id);
 alter table public.workout_sets enable row level security;
 
 create policy "Users manage own workout_sets"
   on public.workout_sets for all
-  using (auth.uid() = user_id)
-  with check (auth.uid() = user_id);
+  using ((select auth.uid()) = user_id)
+  with check (
+    (select auth.uid()) = user_id
+    and exists (
+      select 1 from public.workout_sessions ws
+      where ws.id = session_id and ws.user_id = (select auth.uid())
+    )
+    and exists (
+      select 1 from public.exercises e
+      where e.id = exercise_id and (e.user_id is null or e.user_id = (select auth.uid()))
+    )
+  );
 
 -- 10. Body Metrics (Full precision weight_kg)
 create table if not exists public.body_metrics (
@@ -334,8 +365,8 @@ alter table public.body_metrics enable row level security;
 
 create policy "Users manage own body_metrics"
   on public.body_metrics for all
-  using (auth.uid() = user_id)
-  with check (auth.uid() = user_id);
+  using ((select auth.uid()) = user_id)
+  with check ((select auth.uid()) = user_id);
 
 -- Seed Pre-Built Exercise Catalog (image_url is null in V1 initial seed)
 insert into public.exercises (id, user_id, name, muscle_group, equipment, tracking_type, image_url, is_custom)

@@ -18,7 +18,7 @@ import {
   X,
   ArrowRight,
 } from "lucide-react";
-import { useCalGym } from "@/lib/store";
+import { isValidUuid, useCalGym } from "@/lib/store";
 import {
   formatClock,
   useActiveWorkout,
@@ -169,11 +169,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   // Dismissing the floating workout bar hides it for the current tab visit;
   // navigating to another tab or back to Gym brings it back while the workout is active.
   const [dismissedOnPath, setDismissedOnPath] = useState<string | null>(null);
+  const [prevPathname, setPrevPathname] = useState(pathname);
   const [optimisticHref, setOptimisticHref] = useState<string | null>(null);
 
-  useEffect(() => {
+  if (pathname !== prevPathname) {
+    setPrevPathname(pathname);
     setOptimisticHref(null);
-  }, [pathname]);
+  }
 
   const {
     active: workoutActive,
@@ -194,6 +196,27 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const onGymRoute = pathname === "/gym" || pathname.startsWith("/gym/");
   const showWorkoutOverlay =
     workoutActive && !onGymRoute && dismissedOnPath !== pathname;
+
+  useEffect(() => {
+    if (
+      isReady &&
+      !isDemoMode &&
+      !dbSyncWarning &&
+      isValidUuid(profile.id) &&
+      !profile.onboarding_completed &&
+      pathname !== "/onboarding"
+    ) {
+      router.replace("/onboarding");
+    }
+  }, [
+    isReady,
+    isDemoMode,
+    dbSyncWarning,
+    profile.id,
+    profile.onboarding_completed,
+    pathname,
+    router,
+  ]);
 
   useEffect(() => {
     if (typeof navigator === "undefined" || !navigator.serviceWorker) return;

@@ -1,70 +1,80 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { estimateFoodNutritionByText } from "@/lib/ai/provider";
-import { resolveAuthorizedAiUser } from "@/lib/ai/auth";
-import { consumeEstimateFoodRateLimit } from "@/lib/ai/rate-limit";
+import {
+  estimateFoodFromLocalDictionary,
+  estimateFoodNutritionByText,
+  hasLocalDictionaryMatch,
+  isAiProviderConfigured,
+} from "@/lib/ai/provider";
+import {
+  readBoundedJsonBody,
+  resolveAuthorizedAiUser,
+  verifySameOriginRequest,
+} from "@/lib/ai/auth";
+import {
+  QuotaStorageError,
+  refundAiScanQuota,
+  reserveAiScanQuota,
+  resolveQuotaScanDate,
+  type QuotaReservationResult,
+} from "@/lib/ai/quota-ledger";
+import {
+  consumeApiRateLimit,
+  RateLimitStorageError,
+} from "@/lib/ai/rate-limit";
 
 const MAX_BODY_BYTES = 4096;
 
 export async function POST(request: NextRequest) {
+  const originError = verifySameOriginRequest(request);
+  if (originError) {
+    return originError;
+  }
+
   const auth = await resolveAuthorizedAiUser(request);
   if (!auth.ok) {
     return auth.response;
   }
 
-  if (!consumeEstimateFoodRateLimit(auth.userId)) {
+  let withinRateLimit: boolean;
+  try {
+    withinRateLimit = await consumeApiRateLimit({
+      userId: auth.userId,
+      bucket: "estimate-food",
+      windowSeconds: 60,
+      maxRequests: 20,
+    });
+  } catch (err) {
+    if (err instanceof RateLimitStorageError) {
+      return NextResponse.json(
+        { error: { code: err.code, message: err.message } },
+        { status: err.statusCode }
+      );
+    }
+    throw err;
+  }
+
+  if (!withinRateLimit) {
     return NextResponse.json(
       {
         error: {
           code: "RATE_LIMIT_EXCEEDED",
-          message: "Too many calculation requests. Please wait a minute and try again.",
+          message:
+            "Too many calculation requests. Please wait a minute and try again.",
         },
       },
       { status: 429 }
     );
   }
 
-  const contentLengthHeader = request.headers.get("content-length");
-  if (contentLengthHeader) {
-    const declaredLength = Number(contentLengthHeader);
-    if (Number.isFinite(declaredLength) && declaredLength > MAX_BODY_BYTES) {
-      return NextResponse.json(
-        {
-          error: {
-            code: "PAYLOAD_TOO_LARGE",
-            message: "Request payload is too large.",
-          },
-        },
-        { status: 413 }
-      );
-    }
+  const parsedBody = await readBoundedJsonBody(
+    request,
+    MAX_BODY_BYTES,
+    "Request payload is too large."
+  );
+  if (!parsedBody.ok) {
+    return parsedBody.response;
   }
-
-  let body: unknown;
-  try {
-    const rawText = await request.text();
-    if (Buffer.byteLength(rawText, "utf8") > MAX_BODY_BYTES) {
-      return NextResponse.json(
-        {
-          error: {
-            code: "PAYLOAD_TOO_LARGE",
-            message: "Request payload is too large.",
-          },
-        },
-        { status: 413 }
-      );
-    }
-    body = JSON.parse(rawText);
-  } catch {
-    return NextResponse.json(
-      {
-        error: {
-          code: "INVALID_BODY",
-          message: "Request body must be valid JSON.",
-        },
-      },
-      { status: 400 }
-    );
-  }
+  const body = parsedBody.body;
 
   const foodName =
     typeof body === "object" &&
@@ -86,6 +96,76 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const estimate = await estimateFoodNutritionByText(foodName.slice(0, 120));
-  return NextResponse.json({ estimate });
+  const clampedName = foodName.slice(0, 120);
+  if (hasLocalDictionaryMatch(clampedName) || !isAiProviderConfigured()) {
+    return NextResponse.json({
+      estimate: estimateFoodFromLocalDictionary(clampedName),
+    });
+  }
+
+  const { scanDate, resetZoneLabel } = resolveQuotaScanDate(auth.timezone);
+  let reservation: QuotaReservationResult;
+  try {
+    reservation = await reserveAiScanQuota({
+      userId: auth.userId,
+      scanDate,
+    });
+  } catch (err) {
+    if (err instanceof QuotaStorageError) {
+      return NextResponse.json(
+        { error: { code: err.code, message: err.message } },
+        { status: err.statusCode }
+      );
+    }
+    throw err;
+  }
+
+  if (!reservation.allowed) {
+    const isGlobal = reservation.reason === "GLOBAL_LIMIT_REACHED";
+    return NextResponse.json(
+      {
+        error: {
+          code: reservation.reason,
+          message: isGlobal
+            ? "The global daily AI scan limit has been reached. Enter nutrition values manually."
+            : `Daily AI scan limit reached (${reservation.limit}/${reservation.limit} used for ${scanDate} ${resetZoneLabel}). Resets at midnight ${resetZoneLabel}.`,
+        },
+        quota: reservation,
+      },
+      { status: 429 }
+    );
+  }
+
+  const estimate = await estimateFoodNutritionByText(clampedName);
+
+  if (estimate.source !== "ai") {
+    let refundedUsed = reservation.used;
+    try {
+      refundedUsed = await refundAiScanQuota({ userId: auth.userId, scanDate });
+    } catch (refundErr) {
+      console.error(
+        "[ai/estimate-food] Failed to refund quota after dictionary fallback:",
+        refundErr
+      );
+    }
+    return NextResponse.json({
+      estimate,
+      refundedQuota: {
+        limit: reservation.limit,
+        used: refundedUsed,
+        remaining: Math.max(0, reservation.limit - refundedUsed),
+        scanDate: reservation.scanDate,
+      },
+    });
+  }
+
+  return NextResponse.json({
+    estimate,
+    quota: {
+      limit: reservation.limit,
+      used: reservation.used,
+      remaining: reservation.remaining,
+      scanDate: reservation.scanDate,
+    },
+  });
 }

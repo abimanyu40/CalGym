@@ -1,20 +1,9 @@
 import { z } from "zod";
 import { isValidTimeZone } from "@/lib/dates";
 
-export const WeightUnitSchema = z.enum(["kg", "lbs"]);
-export const ThemePreferenceSchema = z.enum(["light", "dark", "system"]);
-export const MealTypeSchema = z.enum(["breakfast", "lunch", "dinner", "snack"]);
-export const TrackingTypeSchema = z.enum(["strength", "cardio"]);
-export const MuscleGroupSchema = z.enum([
-  "Chest",
-  "Back",
-  "Shoulders",
-  "Biceps",
-  "Triceps",
-  "Legs",
-  "Core",
-  "Cardio",
-]);
+const WeightUnitSchema = z.enum(["kg", "lbs"]);
+const ThemePreferenceSchema = z.enum(["light", "dark", "system"]);
+const MealTypeSchema = z.enum(["breakfast", "lunch", "dinner", "snack"]);
 
 export const OnboardingSchema = z.object({
   weight_unit: WeightUnitSchema,
@@ -33,12 +22,14 @@ export const OnboardingSchema = z.object({
 });
 
 export type OnboardingInput = z.infer<typeof OnboardingSchema>;
+export type OnboardingFormValues = z.input<typeof OnboardingSchema>;
 
 export const SettingsSchema = OnboardingSchema.extend({
   theme: ThemePreferenceSchema,
 });
 
 export type SettingsInput = z.infer<typeof SettingsSchema>;
+export type SettingsFormValues = z.input<typeof SettingsSchema>;
 
 export const FoodLogInputSchema = z.object({
   log_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
@@ -53,6 +44,7 @@ export const FoodLogInputSchema = z.object({
 });
 
 export type FoodLogInput = z.infer<typeof FoodLogInputSchema>;
+export type FoodLogFormValues = z.input<typeof FoodLogInputSchema>;
 
 export const SavedFoodInputSchema = z.object({
   name: z.string().trim().min(1, "Food name is required").max(120),
@@ -64,8 +56,9 @@ export const SavedFoodInputSchema = z.object({
 });
 
 export type SavedFoodInput = z.infer<typeof SavedFoodInputSchema>;
+export type SavedFoodFormValues = z.input<typeof SavedFoodInputSchema>;
 
-export const DetectedFoodItemSchema = z.object({
+const DetectedFoodItemSchema = z.object({
   name: z.string().trim().min(1, "Item name is required").max(120),
   serving_size: z.string().trim().min(1, "Serving size is required").max(60),
   calories_kcal: z.coerce
@@ -90,7 +83,8 @@ export const AIMealAnalysisResponseSchema = z.object({
     .transform((v) => (v && v.length > 0 ? v.slice(0, 120) : "Analyzed Meal")),
   items: z
     .array(DetectedFoodItemSchema)
-    .min(1, "At least one food item is required"),
+    .min(1, "At least one food item is required")
+    .max(25, "Maximum 25 food items per scan"),
   notes: z.string().nullable().optional(),
 });
 
@@ -99,10 +93,93 @@ export type AIMealAnalysisResponse = z.infer<typeof AIMealAnalysisResponseSchema
 export const AIReviewFormSchema = z.object({
   meal_type: MealTypeSchema,
   log_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-  items: z.array(DetectedFoodItemSchema).min(1, "Keep at least one item to log"),
+  items: z
+    .array(DetectedFoodItemSchema)
+    .min(1, "Keep at least one item to log")
+    .max(25, "Maximum 25 food items per scan"),
 });
 
 export type AIReviewFormInput = z.infer<typeof AIReviewFormSchema>;
+export type AIReviewFormValues = z.input<typeof AIReviewFormSchema>;
+
+export const AIFoodTextEstimateSchema = z.object({
+  calories_kcal: z.coerce.number().finite().min(0).max(10000),
+  protein_g: z.coerce.number().finite().min(0).max(1000),
+  carbs_g: z.coerce.number().finite().min(0).max(1500),
+  fat_g: z.coerce.number().finite().min(0).max(1000),
+});
+
+const BASE64_CHARS_RE = /^[A-Za-z0-9+/]+={0,2}$/;
+const WHITESPACE_RE = /\s/;
+
+function decodeBase64Bytes(base64Str: string): Uint8Array | null {
+  try {
+    const clean = WHITESPACE_RE.test(base64Str)
+      ? base64Str.replace(/\s+/g, "")
+      : base64Str;
+    if (!clean || clean.length % 4 !== 0) {
+      return null;
+    }
+    const sample = clean.slice(0, 32);
+    if (!BASE64_CHARS_RE.test(sample) && !/^[A-Za-z0-9+/]+$/.test(sample)) {
+      return null;
+    }
+    if (clean.length > 32 && !BASE64_CHARS_RE.test(clean)) {
+      return null;
+    }
+    if (typeof Buffer !== "undefined") {
+      return new Uint8Array(Buffer.from(sample, "base64"));
+    }
+    const bin = atob(sample);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) {
+      out[i] = bin.charCodeAt(i);
+    }
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+function hasValidImageMagicBytes(dataUrl: string): boolean {
+  const commaIdx = dataUrl.indexOf(",");
+  if (commaIdx === -1) return false;
+  const header = dataUrl.slice(0, commaIdx);
+  const base64Body = dataUrl.slice(commaIdx + 1);
+  const bytes = decodeBase64Bytes(base64Body);
+  if (!bytes || bytes.length < 4) return false;
+
+  if (header === "data:image/jpeg;base64") {
+    return bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+  }
+  if (header === "data:image/png;base64") {
+    return (
+      bytes.length >= 8 &&
+      bytes[0] === 0x89 &&
+      bytes[1] === 0x50 &&
+      bytes[2] === 0x4e &&
+      bytes[3] === 0x47 &&
+      bytes[4] === 0x0d &&
+      bytes[5] === 0x0a &&
+      bytes[6] === 0x1a &&
+      bytes[7] === 0x0a
+    );
+  }
+  if (header === "data:image/webp;base64") {
+    return (
+      bytes.length >= 12 &&
+      bytes[0] === 0x52 &&
+      bytes[1] === 0x49 &&
+      bytes[2] === 0x46 &&
+      bytes[3] === 0x46 &&
+      bytes[8] === 0x57 &&
+      bytes[9] === 0x45 &&
+      bytes[10] === 0x42 &&
+      bytes[11] === 0x50
+    );
+  }
+  return false;
+}
 
 export const AnalyzeMealRequestSchema = z.object({
   imageBase64: z
@@ -116,49 +193,9 @@ export const AnalyzeMealRequestSchema = z.object({
       {
         message: "Only JPEG, PNG, or WebP images are supported.",
       }
-    ),
+    )
+    .refine(hasValidImageMagicBytes, {
+      message: "Image payload is corrupted or not a valid JPEG, PNG, or WebP file.",
+    }),
   timezone: z.string().optional(),
 });
-
-export const WorkoutSetInputSchema = z
-  .object({
-    tracking_type: TrackingTypeSchema,
-    set_number: z.number().int().min(1),
-    weight_kg: z.number().min(0).nullable().optional(),
-    reps: z.number().int().nullable().optional(),
-    duration_min: z.number().min(0).nullable().optional(),
-    distance_km: z.number().min(0).nullable().optional(),
-    completed: z.boolean(),
-  })
-  .superRefine((val, ctx) => {
-    if (val.tracking_type === "strength") {
-      if (
-        val.weight_kg === null ||
-        val.weight_kg === undefined ||
-        val.weight_kg < 0 ||
-        !val.reps ||
-        val.reps <= 0
-      ) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          message: "Strength sets require weight >= 0 and reps > 0.",
-        });
-      }
-    } else {
-      const hasDuration = typeof val.duration_min === "number" && val.duration_min > 0;
-      const hasDistance = typeof val.distance_km === "number" && val.distance_km > 0;
-      if (!hasDuration && !hasDistance) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          message: "Cardio sets require duration > 0 or distance > 0.",
-        });
-      }
-    }
-  });
-
-export const BodyMetricInputSchema = z.object({
-  log_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-  weight_display: z.coerce.number().positive("Weight must be greater than 0").max(700),
-});
-
-export type BodyMetricInput = z.infer<typeof BodyMetricInputSchema>;

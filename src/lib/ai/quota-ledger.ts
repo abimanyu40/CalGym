@@ -1,16 +1,34 @@
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
+import { getLocalDateString } from "@/lib/dates";
 import {
+  isProductionServerEnv,
   isServiceRoleConfigured,
   isSupabaseConfigured,
 } from "@/lib/supabase/config";
 
+export function resolveQuotaScanDate(localTimezone: string): {
+  scanDate: string;
+  resetZoneLabel: string;
+} {
+  const quotaZone = isSupabaseConfigured() ? "UTC" : localTimezone;
+  return {
+    scanDate: getLocalDateString(new Date(), quotaZone),
+    resetZoneLabel: quotaZone,
+  };
+}
+
+const QUOTA_UNAVAILABLE_MESSAGE =
+  "AI scan quota service is temporarily unavailable. Please try again shortly.";
+
+// Internal details go to server logs only; the client always gets a generic message.
 export class QuotaStorageError extends Error {
   statusCode = 503;
   code = "QUOTA_UNAVAILABLE";
 
-  constructor(message: string) {
-    super(message);
+  constructor(internalDetail: string) {
+    super(QUOTA_UNAVAILABLE_MESSAGE);
     this.name = "QuotaStorageError";
+    console.error(`[quota-ledger] ${internalDetail}`);
   }
 }
 
@@ -28,10 +46,6 @@ const demoQuotaStore = new Map<string, number>();
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-function isProductionServerEnv(): boolean {
-  return process.env.NODE_ENV === "production" || process.env.VERCEL === "1";
-}
 
 function shouldFailClosedOnQuotaFallback(): boolean {
   return isSupabaseConfigured() && isProductionServerEnv();
@@ -51,7 +65,7 @@ function isSchemaOrGrantError(err: { code?: string; message?: string } | null): 
   );
 }
 
-export function getDailyLimits(): {
+function getDailyLimits(): {
   userLimit: number;
   globalLimit: number | null;
 } {

@@ -1,4 +1,5 @@
 import type { TrackingType } from "@/data/seed-exercises";
+import { compareIsoTimestampsAsc } from "@/lib/dates";
 
 // Epley formula: 1RM = weight * (1 + reps / 30) for reps > 1.
 export function calculateEpley1RM(weightKg: number, reps: number): number {
@@ -8,7 +9,7 @@ export function calculateEpley1RM(weightKg: number, reps: number): number {
   return weightKg * (1 + reps / 30);
 }
 
-export interface SessionSetSummaryInput {
+interface SessionSetSummaryInput {
   exercise_id: string;
   tracking_type: TrackingType;
   weight_kg?: number | null;
@@ -36,7 +37,7 @@ export function calculateSessionStrengthVolumeKg(
   }, 0);
 }
 
-export interface EvaluableSet {
+interface EvaluableSet {
   id: string;
   exercise_id: string;
   tracking_type: TrackingType;
@@ -48,19 +49,22 @@ export interface EvaluableSet {
   created_at: string;
 }
 
-export type EvaluatedSet<T extends EvaluableSet> = T & {
+type EvaluatedSet<T extends EvaluableSet> = T & {
   estimated_1rm_kg: number;
   is_pr: boolean;
 };
 
 // V1 rule: PR badges apply only to completed strength sets that exceed prior best 1RM.
 export function evaluateStrengthPRs<T extends EvaluableSet>(
-  setsInChronologicalOrder: T[]
+  setsInChronologicalOrder: T[],
+  initialBest1RmByExercise?: ReadonlyMap<string, number>
 ): EvaluatedSet<T>[] {
-  const best1RmByExercise = new Map<string, number>();
+  const best1RmByExercise = new Map<string, number>(initialBest1RmByExercise);
 
-  const sorted = setsInChronologicalOrder.toSorted((a, b) =>
-    a.created_at.localeCompare(b.created_at)
+  const sorted = setsInChronologicalOrder.toSorted(
+    (a, b) =>
+      compareIsoTimestampsAsc(a.created_at, b.created_at) ||
+      a.id.localeCompare(b.id)
   );
 
   const prById = new Map<string, { estimated_1rm_kg: number; is_pr: boolean }>();
@@ -109,7 +113,7 @@ export interface HistoricalWorkoutSet {
   completed: boolean;
 }
 
-export interface HistoricalWorkoutSession {
+interface HistoricalWorkoutSession {
   id: string;
   name: string;
   started_at: string;
@@ -147,7 +151,8 @@ export function compareSessionsNewestFirst(
  */
 export function buildLastExerciseSetsMap(
   sessions: HistoricalWorkoutSession[],
-  excludeSessionId?: string | null
+  excludeSessionId?: string | null,
+  fallbackHistory?: ReadonlyMap<string, ExerciseLastSessionSummary>
 ): Map<string, ExerciseLastSessionSummary> {
   const result = new Map<string, ExerciseLastSessionSummary>();
   const orderedSessions = sessions.toSorted(compareSessionsNewestFirst);
@@ -173,6 +178,17 @@ export function buildLastExerciseSetsMap(
         session_name: sess.name,
         sets: sortedSets,
       });
+    }
+  }
+
+  if (fallbackHistory) {
+    for (const [exerciseId, summary] of fallbackHistory.entries()) {
+      if (
+        !result.has(exerciseId) &&
+        (!excludeSessionId || summary.session_id !== excludeSessionId)
+      ) {
+        result.set(exerciseId, summary);
+      }
     }
   }
 

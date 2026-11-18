@@ -2,11 +2,11 @@ import { NextResponse, type NextRequest } from "next/server";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import {
   isSupabaseConfigured,
-  normalizeSiteOrigin,
+  resolveSafeCallbackOrigin,
 } from "@/lib/supabase/config";
 
 export async function GET(request: NextRequest) {
-  const { searchParams, origin } = new URL(request.url);
+  const { searchParams } = new URL(request.url);
   const code = searchParams.get("code");
   const next = searchParams.get("next") ?? "/";
   const safeNext =
@@ -14,25 +14,28 @@ export async function GET(request: NextRequest) {
       ? next
       : "/";
 
-  const configuredSiteUrl = normalizeSiteOrigin(process.env.NEXT_PUBLIC_SITE_URL);
-  const vercelProdUrl = normalizeSiteOrigin(
-    process.env.VERCEL_PROJECT_PRODUCTION_URL ||
-      process.env.NEXT_PUBLIC_VERCEL_PROJECT_PRODUCTION_URL
-  );
-  const forwardedHost =
-    process.env.VERCEL === "1" ? request.headers.get("x-forwarded-host") : null;
-  const forwardedProto = request.headers.get("x-forwarded-proto") ?? "https";
-  const redirectOrigin =
-    configuredSiteUrl ||
-    (forwardedHost ? `${forwardedProto}://${forwardedHost}` : "") ||
-    vercelProdUrl ||
-    origin;
+  const redirectOrigin = resolveSafeCallbackOrigin(request);
 
   if (code && isSupabaseConfigured()) {
     const supabase = await createSupabaseServerClient();
-    const { error } = await supabase.auth.exchangeCodeForSession(code);
+    const { data, error } = await supabase.auth.exchangeCodeForSession(code);
     if (!error) {
-      return NextResponse.redirect(`${redirectOrigin}${safeNext}`);
+      let destination = safeNext;
+      if (safeNext === "/" && data?.user?.id) {
+        try {
+          const { data: profileRow } = await supabase
+            .from("profiles")
+            .select("onboarding_completed")
+            .eq("id", data.user.id)
+            .maybeSingle();
+          if (!profileRow?.onboarding_completed) {
+            destination = "/onboarding";
+          }
+        } catch {
+          // Proceed with safeNext if profile query is unavailable
+        }
+      }
+      return NextResponse.redirect(`${redirectOrigin}${destination}`);
     }
   }
 

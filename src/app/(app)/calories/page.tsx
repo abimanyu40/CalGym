@@ -1,14 +1,12 @@
 "use client";
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Camera,
   Plus,
   Copy,
   Trash2,
   BookmarkPlus,
-  AlertCircle,
-  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Utensils,
@@ -17,7 +15,9 @@ import {
   Button,
   Card,
   ConfirmDialog,
+  FeedbackBanner,
   Label,
+  MacroProgressRow,
   Select,
   StatusTag,
 } from "@/components/ui/primitives";
@@ -38,17 +38,12 @@ import {
   ManualFoodModal,
   MEAL_SLOTS,
   SavedFoodModal,
+  type QuotaInfo,
 } from "@/components/calories/calorie-modals";
-
-interface QuotaInfo {
-  limit: number;
-  used: number;
-  remaining: number;
-  scanDate: string;
-}
 
 export default function CaloriesPage() {
   const {
+    isDemoMode,
     profile,
     todayDateStr,
     foodLogs,
@@ -59,14 +54,26 @@ export default function CaloriesPage() {
     copyFoodLogsFromDate,
     addSavedFood,
     deleteSavedFood,
+    loadHistoryRange,
   } = useCalGym();
 
+  const [prevTodayDateStr, setPrevTodayDateStr] = useState(todayDateStr);
   const [selectedDate, setSelectedDate] = useState(todayDateStr);
+  if (todayDateStr !== prevTodayDateStr) {
+    setPrevTodayDateStr(todayDateStr);
+    if (selectedDate === prevTodayDateStr) {
+      setSelectedDate(todayDateStr);
+    }
+  }
   const [quota, setQuota] = useState<QuotaInfo | null>(null);
   const [quotaLoading, setQuotaLoading] = useState(true);
   const [quotaError, setQuotaError] = useState<string | null>(null);
 
   const [isScanning, setIsScanning] = useState(false);
+  const [isCopyingYesterday, setIsCopyingYesterday] = useState(false);
+  const [loggingSavedId, setLoggingSavedId] = useState<string | null>(null);
+  const [isDeletingFood, setIsDeletingFood] = useState(false);
+  const [isDeletingSaved, setIsDeletingSaved] = useState(false);
   const [scanBanner, setScanBanner] = useState<{
     tone: "error" | "success" | "info";
     text: string;
@@ -82,37 +89,50 @@ export default function CaloriesPage() {
   const [pendingDeleteFoodLogId, setPendingDeleteFoodLogId] = useState<
     string | null
   >(null);
+  const [pendingDeleteSavedFoodId, setPendingDeleteSavedFoodId] = useState<
+    string | null
+  >(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    setSelectedDate(todayDateStr);
-  }, [todayDateStr]);
-
-  const fetchQuota = useCallback(async () => {
-    setQuotaLoading(true);
-    setQuotaError(null);
-    try {
-      const res = await fetch(
-        `/api/ai/quota?timezone=${encodeURIComponent(profile.timezone)}`
-      );
-      if (!res.ok) {
-        throw new Error("Could not load daily AI scan quota.");
-      }
-      const data = (await res.json()) as QuotaInfo;
-      setQuota(data);
-    } catch (err) {
-      setQuotaError(
-        err instanceof Error ? err.message : "Failed to load scan quota."
-      );
-    } finally {
-      setQuotaLoading(false);
-    }
-  }, [profile.timezone]);
+    void loadHistoryRange(
+      shiftLocalDate(selectedDate, -1),
+      selectedDate,
+      "calories"
+    );
+  }, [selectedDate, loadHistoryRange]);
 
   useEffect(() => {
-    fetchQuota();
-  }, [fetchQuota]);
+    let active = true;
+    const quotaUrl = isDemoMode
+      ? `/api/ai/quota?timezone=${encodeURIComponent(profile.timezone)}`
+      : "/api/ai/quota";
+    fetch(quotaUrl)
+      .then(async (res) => {
+        if (!res.ok) {
+          throw new Error("Could not load daily AI scan quota.");
+        }
+        return (await res.json()) as QuotaInfo;
+      })
+      .then((data) => {
+        if (!active) return;
+        setQuota(data);
+        setQuotaError(null);
+      })
+      .catch((err) => {
+        if (!active) return;
+        setQuotaError(
+          err instanceof Error ? err.message : "Failed to load scan quota."
+        );
+      })
+      .finally(() => {
+        if (active) setQuotaLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isDemoMode, profile.timezone]);
 
   const dayLogs = foodLogs.filter((f) => f.log_date === selectedDate);
   const totalCalories = dayLogs.reduce((acc, f) => acc + f.calories_kcal, 0);
@@ -148,20 +168,33 @@ export default function CaloriesPage() {
     });
 
     if (saveAlsoToLibrary) {
-      await addSavedFood({
-        name: values.name,
-        serving_label: "1 serving",
-        calories_kcal: values.calories_kcal,
-        protein_g: values.protein_g,
-        carbs_g: values.carbs_g,
-        fat_g: values.fat_g,
-      });
+      try {
+        await addSavedFood({
+          name: values.name,
+          serving_label: "1 serving",
+          calories_kcal: values.calories_kcal,
+          protein_g: values.protein_g,
+          carbs_g: values.carbs_g,
+          fat_g: values.fat_g,
+        });
+      } catch (err) {
+        setIsManualModalOpen(false);
+        setScanBanner({
+          tone: "error",
+          text: `Logged "${values.name}" to ${values.meal_type}, but failed to save it to Saved Foods Library: ${
+            err instanceof Error ? err.message : "Database sync error."
+          }`,
+        });
+        return;
+      }
     }
 
     setIsManualModalOpen(false);
     setScanBanner({
       tone: "success",
-      text: `Added "${values.name}" to ${values.meal_type}.`,
+      text: saveAlsoToLibrary
+        ? `Added "${values.name}" to ${values.meal_type} and saved it to your library.`
+        : `Added "${values.name}" to ${values.meal_type}.`,
     });
   };
 
@@ -175,17 +208,31 @@ export default function CaloriesPage() {
   };
 
   const handleCopyYesterday = async () => {
-    const count = await copyFoodLogsFromDate(yesterdayStr, selectedDate);
-    if (count === 0) {
+    if (isCopyingYesterday) return;
+    setIsCopyingYesterday(true);
+    try {
+      const count = await copyFoodLogsFromDate(yesterdayStr, selectedDate);
+      if (count === 0) {
+        setScanBanner({
+          tone: "info",
+          text: `No meals found on ${yesterdayStr} to copy.`,
+        });
+      } else {
+        setScanBanner({
+          tone: "success",
+          text: `Copied ${count} meal item(s) from ${yesterdayStr} to ${selectedDate}.`,
+        });
+      }
+    } catch (err) {
       setScanBanner({
-        tone: "info",
-        text: `No meals found on ${yesterdayStr} to copy.`,
+        tone: "error",
+        text:
+          err instanceof Error
+            ? err.message
+            : "Could not copy yesterday's meals.",
       });
-    } else {
-      setScanBanner({
-        tone: "success",
-        text: `Copied ${count} meal item(s) from ${yesterdayStr} to ${selectedDate}.`,
-      });
+    } finally {
+      setIsCopyingYesterday(false);
     }
   };
 
@@ -204,10 +251,11 @@ export default function CaloriesPage() {
       const res = await fetch("/api/ai/analyze-meal", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          imageBase64: base64DataUrl,
-          timezone: profile.timezone,
-        }),
+        body: JSON.stringify(
+          isDemoMode
+            ? { imageBase64: base64DataUrl, timezone: profile.timezone }
+            : { imageBase64: base64DataUrl }
+        ),
       });
 
       const payload = await res.json();
@@ -315,32 +363,11 @@ export default function CaloriesPage() {
 
       {/* Feedback Banner */}
       {scanBanner && (
-        <div
-          role={scanBanner.tone === "error" ? "alert" : "status"}
-          className={`ui-popup-enter rounded-2xl border p-3 text-xs sm:text-sm font-medium flex items-center justify-between gap-3 ${
-            scanBanner.tone === "error"
-              ? "border-[var(--status-danger)] bg-[var(--status-danger-bg)] text-[var(--status-danger)]"
-              : scanBanner.tone === "success"
-                ? "border-[var(--status-success)] bg-[var(--status-success-bg)] text-[var(--status-success)]"
-                : "border-[var(--border-strong)] bg-[var(--bg-muted)] text-[var(--text-primary)]"
-          }`}
-        >
-          <div className="flex items-start gap-2">
-            {scanBanner.tone === "error" ? (
-              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
-            ) : (
-              <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
-            )}
-            <span>{scanBanner.text}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setScanBanner(null)}
-            className="ui-btn rounded-full px-3 py-1 text-xs font-semibold hover:bg-[var(--bg-surface)]/40 shrink-0"
-          >
-            Dismiss
-          </button>
-        </div>
+        <FeedbackBanner
+          tone={scanBanner.tone}
+          text={scanBanner.text}
+          onDismiss={() => setScanBanner(null)}
+        />
       )}
 
       {/* Primary Focal Point: Daily Calorie Budget & Macro Progress */}
@@ -385,8 +412,8 @@ export default function CaloriesPage() {
           />
         </div>
 
-        <div className="grid grid-cols-3 divide-x divide-[var(--border-default)] border-t border-[var(--border-default)] pt-3">
-          {[
+        <MacroProgressRow
+          macros={[
             {
               label: "Protein",
               current: totalProtein,
@@ -402,37 +429,8 @@ export default function CaloriesPage() {
               current: totalFat,
               target: profile.fat_target_g,
             },
-          ].map((macro) => {
-            const pct =
-              macro.target > 0
-                ? Math.min(100, Math.round((macro.current / macro.target) * 100))
-                : 0;
-            return (
-              <div
-                key={macro.label}
-                className="px-2 sm:px-3 first:pl-0 last:pr-0 space-y-1.5 tabular-nums"
-              >
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between text-[11px] sm:text-xs gap-0.5">
-                  <span className="font-bold text-[var(--text-primary)]">
-                    {macro.label}
-                  </span>
-                  <span className="text-[var(--text-secondary)]">
-                    <strong className="text-[var(--text-primary)]">
-                      {macro.current.toFixed(1)}g
-                    </strong>{" "}
-                    / {macro.target}g
-                  </span>
-                </div>
-                <div className="h-2 w-full rounded-full bg-[var(--bg-muted)] overflow-hidden border border-[var(--border-default)]">
-                  <div
-                    className="progress-fill h-full rounded-full bg-[var(--accent-primary)]"
-                    style={{ width: `${pct}%` }}
-                  />
-                </div>
-              </div>
-            );
-          })}
-        </div>
+          ]}
+        />
       </Card>
 
       {/* Unified Quick Logging Toolbar */}
@@ -496,11 +494,13 @@ export default function CaloriesPage() {
             variant="outline"
             className="w-full"
             onClick={handleCopyYesterday}
-            disabled={yesterdayCount === 0}
+            disabled={yesterdayCount === 0 || isCopyingYesterday}
           >
             <Copy className="h-4 w-4" aria-hidden="true" />
             <span>
-              Copy Yesterday ({yesterdayCount})
+              {isCopyingYesterday
+                ? "Copying..."
+                : `Copy Yesterday (${yesterdayCount})`}
             </span>
           </Button>
         </div>
@@ -700,26 +700,47 @@ export default function CaloriesPage() {
                   <Button
                     variant="primary"
                     size="sm"
-                    onClick={() =>
-                      addFoodLog({
-                        log_date: selectedDate,
-                        meal_type: quickLogMealType,
-                        name: `${sf.name} (${sf.serving_label})`,
-                        servings: 1,
-                        calories_kcal: sf.calories_kcal,
-                        protein_g: sf.protein_g,
-                        carbs_g: sf.carbs_g,
-                        fat_g: sf.fat_g,
-                        source: "saved",
-                      })
-                    }
+                    disabled={loggingSavedId === sf.id}
+                    onClick={async () => {
+                      if (loggingSavedId === sf.id) return;
+                      setLoggingSavedId(sf.id);
+                      try {
+                        await addFoodLog({
+                          log_date: selectedDate,
+                          meal_type: quickLogMealType,
+                          name: `${sf.name} (${sf.serving_label})`,
+                          servings: 1,
+                          calories_kcal: sf.calories_kcal,
+                          protein_g: sf.protein_g,
+                          carbs_g: sf.carbs_g,
+                          fat_g: sf.fat_g,
+                          source: "saved",
+                        });
+                        setScanBanner({
+                          tone: "success",
+                          text: `Added "${sf.name}" to ${quickLogMealType}.`,
+                        });
+                      } catch (err) {
+                        setScanBanner({
+                          tone: "error",
+                          text:
+                            err instanceof Error
+                              ? err.message
+                              : "Could not log saved food.",
+                        });
+                      } finally {
+                        setLoggingSavedId((prev) =>
+                          prev === sf.id ? null : prev
+                        );
+                      }
+                    }}
                   >
-                    <span>+ Log</span>
+                    <span>{loggingSavedId === sf.id ? "Adding..." : "+ Log"}</span>
                   </Button>
                   <Button
                     variant="danger-ghost"
                     size="icon"
-                    onClick={() => deleteSavedFood(sf.id)}
+                    onClick={() => setPendingDeleteSavedFoodId(sf.id)}
                     aria-label={`Delete saved food ${sf.name}`}
                   >
                     <Trash2 className="h-4 w-4" aria-hidden="true" />
@@ -745,12 +766,14 @@ export default function CaloriesPage() {
         onClose={() => setIsManualModalOpen(false)}
         selectedDate={selectedDate}
         defaultMealType={manualDefaultMeal}
+        onQuotaUpdate={setQuota}
         onSubmitManual={handleManualSubmit}
       />
 
       <SavedFoodModal
         isOpen={isSavedFoodModalOpen}
         onClose={() => setIsSavedFoodModalOpen(false)}
+        onQuotaUpdate={setQuota}
         onCreateSavedFood={handleSavedFoodCreate}
       />
 
@@ -762,11 +785,26 @@ export default function CaloriesPage() {
           <ConfirmDialog
             isOpen={Boolean(pendingDeleteFoodLogId)}
             onClose={() => setPendingDeleteFoodLogId(null)}
+            isBusy={isDeletingFood}
             onConfirm={async () => {
-              if (!pendingDeleteFoodLogId) return;
+              if (!pendingDeleteFoodLogId || isDeletingFood) return;
               const idToDelete = pendingDeleteFoodLogId;
-              setPendingDeleteFoodLogId(null);
-              await deleteFoodLog(idToDelete);
+              setIsDeletingFood(true);
+              try {
+                await deleteFoodLog(idToDelete);
+                setPendingDeleteFoodLogId(null);
+              } catch (err) {
+                setPendingDeleteFoodLogId(null);
+                setScanBanner({
+                  tone: "error",
+                  text:
+                    err instanceof Error
+                      ? err.message
+                      : "Could not delete food log.",
+                });
+              } finally {
+                setIsDeletingFood(false);
+              }
             }}
             title="Delete Food Log?"
             message={
@@ -776,6 +814,47 @@ export default function CaloriesPage() {
             }
             confirmLabel="Delete Log"
             cancelLabel="Keep Log"
+            tone="danger"
+          />
+        );
+      })()}
+      {(() => {
+        const targetSaved = pendingDeleteSavedFoodId
+          ? savedFoods.find((sf) => sf.id === pendingDeleteSavedFoodId) ?? null
+          : null;
+        return (
+          <ConfirmDialog
+            isOpen={Boolean(pendingDeleteSavedFoodId)}
+            onClose={() => setPendingDeleteSavedFoodId(null)}
+            isBusy={isDeletingSaved}
+            onConfirm={async () => {
+              if (!pendingDeleteSavedFoodId || isDeletingSaved) return;
+              const idToDelete = pendingDeleteSavedFoodId;
+              setIsDeletingSaved(true);
+              try {
+                await deleteSavedFood(idToDelete);
+                setPendingDeleteSavedFoodId(null);
+              } catch (err) {
+                setPendingDeleteSavedFoodId(null);
+                setScanBanner({
+                  tone: "error",
+                  text:
+                    err instanceof Error
+                      ? err.message
+                      : "Could not delete saved food.",
+                });
+              } finally {
+                setIsDeletingSaved(false);
+              }
+            }}
+            title="Delete Saved Food?"
+            message={
+              targetSaved
+                ? `Remove "${targetSaved.name}" (${targetSaved.calories_kcal} kcal) from your saved foods library?`
+                : "Remove this saved food item?"
+            }
+            confirmLabel="Delete Saved Food"
+            cancelLabel="Keep Food"
             tone="danger"
           />
         );

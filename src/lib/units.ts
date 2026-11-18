@@ -1,5 +1,5 @@
 export type WeightUnit = "kg" | "lbs";
-export type DistanceUnit = "km" | "mi";
+type DistanceUnit = "km" | "mi";
 
 const KG_TO_LBS_FACTOR = 2.20462262185;
 const KM_TO_MI_FACTOR = 0.621371192237;
@@ -24,7 +24,7 @@ export function getPairedDistanceUnit(weightUnit: WeightUnit): DistanceUnit {
   return weightUnit === "lbs" ? "mi" : "km";
 }
 
-export function roundToOneDecimal(value: number): number {
+function roundToOneDecimal(value: number): number {
   return Math.round((value + Number.EPSILON) * 10) / 10;
 }
 

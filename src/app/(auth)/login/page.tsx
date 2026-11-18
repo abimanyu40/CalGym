@@ -59,7 +59,7 @@ export default function LoginPage() {
             trimmedEmail
           );
         }
-        router.push(`/verify-email?email=${encodeURIComponent(trimmedEmail)}`);
+        router.push("/verify-email");
         return;
       }
 

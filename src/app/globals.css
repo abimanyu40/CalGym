@@ -187,27 +187,27 @@ html.dark {
 /* Liquid glass native top-layer modal dialogs */
 dialog.ui-modal {
   opacity: 0;
+  will-change: transform, opacity;
+  backface-visibility: hidden;
   background-color: var(--glass-modal-bg);
   background-image: var(--glass-sheen);
   border-color: var(--glass-modal-border);
   box-shadow: var(--glass-modal-shadow);
   backdrop-filter: blur(28px) saturate(180%);
   -webkit-backdrop-filter: blur(28px) saturate(180%);
-  transition-property: opacity, scale, translate, filter, display, overlay;
-  transition-duration: 220ms, 260ms, 260ms, 220ms, 260ms, 260ms;
+  transition-property: opacity, scale, translate, display, overlay;
+  transition-duration: 200ms, 220ms, 220ms, 220ms, 220ms;
   transition-timing-function:
-    ease-out,
     cubic-bezier(0.32, 0, 0.24, 1),
     cubic-bezier(0.32, 0, 0.24, 1),
-    ease-out,
-    ease-out,
-    ease-out;
+    cubic-bezier(0.32, 0, 0.24, 1),
+    cubic-bezier(0.32, 0, 0.24, 1),
+    cubic-bezier(0.32, 0, 0.24, 1);
   transition-behavior: allow-discrete;
 
   @media (prefers-reduced-motion: no-preference) {
-    scale: 0.94;
-    translate: 0 18px;
-    filter: blur(6px);
+    scale: 0.96;
+    translate: 0 10px;
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -216,17 +216,13 @@ dialog.ui-modal {
 }
 
 dialog.ui-modal::backdrop {
-  background-color: rgb(9 13 22 / 0);
-  backdrop-filter: blur(0px) saturate(100%);
-  -webkit-backdrop-filter: blur(0px) saturate(100%);
-  transition-property:
-    background-color,
-    backdrop-filter,
-    -webkit-backdrop-filter,
-    display,
-    overlay;
-  transition-duration: 240ms;
-  transition-timing-function: ease-out;
+  opacity: 0;
+  background-color: rgb(9 13 22 / 0.56);
+  backdrop-filter: blur(10px) saturate(135%);
+  -webkit-backdrop-filter: blur(10px) saturate(135%);
+  transition-property: opacity, display, overlay;
+  transition-duration: 220ms;
+  transition-timing-function: cubic-bezier(0.32, 0, 0.24, 1);
   transition-behavior: allow-discrete;
 
   @media (prefers-reduced-motion: reduce) {
@@ -244,32 +240,30 @@ dialog.ui-modal::backdrop {
   @media (prefers-reduced-motion: no-preference) {
     scale: 1;
     translate: 0 0;
-    filter: blur(0px);
-    transition-duration: 220ms, 280ms, 280ms, 220ms, 280ms, 280ms;
+    transition-duration: 260ms, 320ms, 320ms, 320ms, 320ms;
     transition-timing-function:
-      ease-out,
-      cubic-bezier(0.22, 1, 0.36, 1),
-      cubic-bezier(0.22, 1, 0.36, 1),
-      ease-out,
-      ease-out,
-      ease-out;
+      cubic-bezier(0.16, 1, 0.3, 1),
+      cubic-bezier(0.16, 1, 0.3, 1),
+      cubic-bezier(0.16, 1, 0.3, 1),
+      cubic-bezier(0.16, 1, 0.3, 1),
+      cubic-bezier(0.16, 1, 0.3, 1);
 
     @starting-style {
-      scale: 0.92;
-      translate: 0 20px;
-      filter: blur(6px);
+      scale: 0.96;
+      translate: 0 10px;
     }
   }
 
   &::backdrop {
-    background-color: rgb(9 13 22 / 0.56);
-    backdrop-filter: blur(10px) saturate(135%);
-    -webkit-backdrop-filter: blur(10px) saturate(135%);
+    opacity: 1;
 
     @starting-style {
-      background-color: rgb(9 13 22 / 0);
-      backdrop-filter: blur(0px) saturate(100%);
-      -webkit-backdrop-filter: blur(0px) saturate(100%);
+      opacity: 0;
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+      transition-duration: 300ms;
+      transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
     }
   }
 }
@@ -284,14 +278,15 @@ dialog.ui-modal::backdrop {
 
 .ui-popup-enter {
   opacity: 1;
+  will-change: transform, opacity;
+  backface-visibility: hidden;
   background-image: var(--glass-sheen);
-  transition-property: opacity, scale, translate, filter;
-  transition-duration: 200ms, 260ms, 260ms, 200ms;
+  transition-property: opacity, scale, translate;
+  transition-duration: 260ms, 320ms, 320ms;
   transition-timing-function:
-    ease-out,
-    cubic-bezier(0.22, 1, 0.36, 1),
-    cubic-bezier(0.22, 1, 0.36, 1),
-    ease-out;
+    cubic-bezier(0.16, 1, 0.3, 1),
+    cubic-bezier(0.16, 1, 0.3, 1),
+    cubic-bezier(0.16, 1, 0.3, 1);
 
   @starting-style {
     opacity: 0;
@@ -300,12 +295,10 @@ dialog.ui-modal::backdrop {
   @media (prefers-reduced-motion: no-preference) {
     scale: 1;
     translate: 0 0;
-    filter: blur(0px);
 
     @starting-style {
       scale: 0.96;
-      translate: 0 12px;
-      filter: blur(4px);
+      translate: 0 10px;
     }
   }
 

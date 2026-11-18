@@ -1,36 +1,30 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
-import {
-  Dumbbell,
-  Play,
-  Plus,
-  Trash2,
-  Check,
-  Timer,
-  Pause,
-  RotateCcw,
-  Award,
-  CheckCircle2,
-  AlertCircle,
-  Search,
-  ChevronLeft,
-  ChevronRight,
-} from "lucide-react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { Dumbbell, Play, Plus, Trash2, Check } from "lucide-react";
 import {
   Button,
   Card,
   ConfirmDialog,
+  FeedbackBanner,
   Input,
   Label,
   ModalDialog,
-  Select,
   startDirectionalViewTransition,
   StatusTag,
   type NavDirection,
 } from "@/components/ui/primitives";
+import {
+  AddExerciseModal,
+  CreateTemplateModal,
+  CustomExerciseModal,
+} from "@/components/gym/gym-modals";
+import { GymLogsTab } from "@/components/gym/gym-logs-tab";
+import { GymTemplatesTab } from "@/components/gym/gym-templates-tab";
+import { GymCatalogTab } from "@/components/gym/gym-catalog-tab";
+import { GymRestTimerCard } from "@/components/gym/gym-rest-timer";
 import { makeId, useCalGym } from "@/lib/store";
-import type { MuscleGroup, TrackingType } from "@/data/seed-exercises";
+import type { MuscleGroup } from "@/data/seed-exercises";
 import {
   formatDisplayNumber,
   formatDistanceValue,
@@ -50,35 +44,12 @@ import {
   computeEndedAtFromDurationSec,
   formatClock,
   getLoggedDurationSec,
+  groupSessionSetRowsIntoBlocks,
   useActiveWorkout,
   useActiveWorkoutClock,
   type DraftExerciseBlock,
   type DraftSetRow,
 } from "@/lib/active-workout";
-
-function RestTimerClockDisplay({
-  restRunning,
-}: {
-  restRunning: boolean;
-}) {
-  const { restRemainingSec } = useActiveWorkoutClock();
-  const statusLabel = restRunning
-    ? "Running"
-    : restRemainingSec > 0
-      ? "Paused"
-      : null;
-
-  return (
-    <div className="text-xl font-mono font-black text-[var(--text-primary)] tabular-nums">
-      {formatClock(restRemainingSec)}
-      {statusLabel && (
-        <span className="ml-2 text-xs font-sans font-normal text-[var(--text-secondary)]">
-          {statusLabel}
-        </span>
-      )}
-    </div>
-  );
-}
 
 function LiveElapsedClockDisplay() {
   const { elapsedSec } = useActiveWorkoutClock();
@@ -126,20 +97,8 @@ function DiscardWorkoutConfirmModal({
   );
 }
 
-const MUSCLE_GROUPS: MuscleGroup[] = [
-  "Chest",
-  "Back",
-  "Shoulders",
-  "Biceps",
-  "Triceps",
-  "Legs",
-  "Core",
-  "Cardio",
-];
-
 const GYM_TAB_ORDER = ["logger", "logs", "templates", "catalog"] as const;
 type GymTab = (typeof GYM_TAB_ORDER)[number];
-const REST_PRESETS = [60, 90, 120, 180] as const;
 
 export default function GymPage() {
   const {
@@ -147,6 +106,7 @@ export default function GymPage() {
     exercises,
     templates,
     workoutSessions,
+    historicalLastByExercise,
     updateProfile,
     addCustomExercise,
     deleteCustomExercise,
@@ -208,9 +168,23 @@ export default function GymPage() {
     text: string;
   } | null>(null);
 
-  const [customRestDraft, setCustomRestDraft] = useState<string | null>(null);
-  const [isCustomRestFocused, setIsCustomRestFocused] = useState(false);
+  const [restOverrideSec, setRestOverrideSec] = useState<number | null>(null);
   const [durationMinDraft, setDurationMinDraft] = useState<string | null>(null);
+  const [isDeletingSession, setIsDeletingSession] = useState(false);
+  const [isDeletingTemplate, setIsDeletingTemplate] = useState(false);
+  const restSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingRestFlushRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (restSyncTimerRef.current) {
+        clearTimeout(restSyncTimerRef.current);
+      }
+      if (pendingRestFlushRef.current !== null) {
+        void updateProfile({ default_rest_sec: pendingRestFlushRef.current });
+      }
+    };
+  }, [updateProfile]);
 
   // Modals
   const [isAddExerciseModalOpen, setIsAddExerciseModalOpen] = useState(false);
@@ -221,6 +195,9 @@ export default function GymPage() {
   const [isDiscardConfirmModalOpen, setIsDiscardConfirmModalOpen] =
     useState(false);
   const [pendingDeleteSessionId, setPendingDeleteSessionId] = useState<
+    string | null
+  >(null);
+  const [pendingDeleteTemplateId, setPendingDeleteTemplateId] = useState<
     string | null
   >(null);
   const [pendingReplaceConfirm, setPendingReplaceConfirm] = useState<{
@@ -237,30 +214,6 @@ export default function GymPage() {
   >("All");
   const [catalogSearch, setCatalogSearch] = useState("");
 
-  // Custom Exercise form state
-  const [customExName, setCustomExName] = useState("");
-  const [customExMuscle, setCustomExMuscle] = useState<MuscleGroup>("Chest");
-  const [customExEquipment, setCustomExEquipment] = useState("Dumbbell");
-  const [customExType, setCustomExType] = useState<TrackingType>("strength");
-
-  // New Template form state (string inputs so mobile backspacing never snaps mid-edit)
-  const [newTplName, setNewTplName] = useState("");
-  const [newTplItems, setNewTplItems] = useState<
-    Array<{
-      exercise_id: string;
-      target_sets: string;
-      target_reps: string;
-      rest_sec: number;
-    }>
-  >([
-    {
-      exercise_id: "10000000-0000-4000-8000-000000000001",
-      target_sets: "3",
-      target_reps: "8",
-      rest_sec: 90,
-    },
-  ]);
-
   const exerciseMap = useMemo(() => {
     const map = new Map<string, (typeof exercises)[number]>();
     for (const ex of exercises) {
@@ -269,10 +222,15 @@ export default function GymPage() {
     return map;
   }, [exercises]);
 
-  // Last finished workout per exercise (with per-set completed values)
+  // Last finished workout per exercise (backed by all-time baseline RPC when older than 90 days)
   const lastExerciseHistoryMap = useMemo(
-    () => buildLastExerciseSetsMap(workoutSessions, editingSessionId),
-    [workoutSessions, editingSessionId]
+    () =>
+      buildLastExerciseSetsMap(
+        workoutSessions,
+        editingSessionId,
+        historicalLastByExercise
+      ),
+    [workoutSessions, editingSessionId, historicalLastByExercise]
   );
 
   const buildCarryoverDraftRow = (params: {
@@ -330,25 +288,11 @@ export default function GymPage() {
     };
   };
 
-  const effectiveRestSec = useMemo(() => {
-    if (customRestDraft !== null && customRestDraft.trim() !== "") {
-      const parsed = Number(customRestDraft);
-      if (Number.isFinite(parsed) && parsed > 0) {
-        return Math.min(600, Math.max(15, Math.round(parsed)));
-      }
-    }
-    return profile.default_rest_sec;
-  }, [customRestDraft, profile.default_rest_sec]);
+  const effectiveRestSec = restOverrideSec ?? profile.default_rest_sec;
 
-  const applyCustomRestSeconds = (
-    rawSeconds: number,
-    clearDraft: boolean = true
-  ) => {
+  const applyCustomRestSeconds = (rawSeconds: number) => {
     const clamped = Math.min(600, Math.max(15, Math.round(rawSeconds || 90)));
-    if (clearDraft) {
-      setCustomRestDraft(null);
-    }
-    void updateProfile({ default_rest_sec: clamped });
+    setRestOverrideSec(clamped);
     setBlocks((prev) =>
       prev.map((b) => ({
         ...b,
@@ -356,12 +300,16 @@ export default function GymPage() {
         sets: b.sets.map((s) => ({ ...s, rest_sec: clamped })),
       }))
     );
-  };
-
-  const stepCustomRestSeconds = (delta: number) => {
-    const base = effectiveRestSec;
-    const next = Math.min(600, Math.max(15, base + delta));
-    applyCustomRestSeconds(next, true);
+    pendingRestFlushRef.current = clamped;
+    if (restSyncTimerRef.current) {
+      clearTimeout(restSyncTimerRef.current);
+    }
+    restSyncTimerRef.current = setTimeout(() => {
+      pendingRestFlushRef.current = null;
+      restSyncTimerRef.current = null;
+      void updateProfile({ default_rest_sec: clamped });
+      setRestOverrideSec(null);
+    }, 400);
   };
 
   const applyTemplateIntoLogger = (
@@ -425,8 +373,7 @@ export default function GymPage() {
   };
 
   const applySessionForEdit = (sess: (typeof workoutSessions)[number]) => {
-    const grouped = new Map<string, DraftSetRow[]>();
-    for (const s of sess.sets) {
+    const draftRows: DraftSetRow[] = sess.sets.map((s) => {
       const wDisp =
         s.weight_kg !== null && s.weight_kg !== undefined
           ? formatDisplayNumber(formatWeightValue(s.weight_kg, weightUnit))
@@ -436,7 +383,7 @@ export default function GymPage() {
           ? formatDisplayNumber(formatDistanceValue(s.distance_km, distUnit))
           : "";
 
-      const row: DraftSetRow = {
+      return {
         id: s.id,
         exercise_id: s.exercise_id,
         set_number: s.set_number,
@@ -452,18 +399,11 @@ export default function GymPage() {
         rest_sec: profile.default_rest_sec,
         created_at: s.created_at,
       };
+    });
 
-      const existing = grouped.get(s.exercise_id) ?? [];
-      existing.push(row);
-      grouped.set(s.exercise_id, existing);
-    }
-
-    const nextBlocks: DraftExerciseBlock[] = Array.from(grouped.entries()).map(
-      ([exId, rows]) => ({
-        exercise_id: exId,
-        rest_sec: profile.default_rest_sec,
-        sets: rows,
-      })
+    const nextBlocks = groupSessionSetRowsIntoBlocks(
+      draftRows,
+      profile.default_rest_sec
     );
 
     const loggedSec = getLoggedDurationSec(sess.started_at, sess.ended_at);
@@ -670,15 +610,18 @@ export default function GymPage() {
     if (durationMinDraft !== null) {
       const trimmed = durationMinDraft.trim();
       const mins = Number(trimmed);
-      if (!trimmed || !Number.isFinite(mins) || mins < 0) {
+      if (!trimmed || !Number.isFinite(mins) || mins < 0 || mins > 1440) {
         return {
           ok: false,
-          error: "Workout duration (min) must be 0 or greater.",
+          error: "Workout duration (min) must be between 0 and 1,440.",
         };
       }
       return { ok: true, durationSec: Math.round(mins * 60) };
     }
-    return { ok: true, durationSec: Math.max(0, editedDurationSec ?? 0) };
+    return {
+      ok: true,
+      durationSec: Math.min(1440 * 60, Math.max(0, editedDurationSec ?? 0)),
+    };
   };
 
   const buildValidatedSaveSets = ():
@@ -717,17 +660,32 @@ export default function GymPage() {
         if (!s.completed) continue;
 
         if (ex.tracking_type === "strength") {
+          const trimmedWeight = s.weight_input.trim();
+          const rawWeight = trimmedWeight === "" ? 0 : Number(trimmedWeight);
+          if (!Number.isFinite(rawWeight) || rawWeight < 0) {
+            return {
+              ok: false,
+              error: `${ex.name} Set #${s.set_number} weight must be 0 or greater.`,
+            };
+          }
           const weightKg = resolveCanonicalWeightKg({
             originalWeightKg: s.original_weight_kg,
             originalDisplayInput: s.original_weight_display,
             currentInput: s.weight_input,
             unit: weightUnit,
           });
-          const reps = Math.round(Number(s.reps_input) || 0);
-          if (weightKg < 0 || reps <= 0) {
+          if (weightKg < 0 || weightKg > 1500) {
             return {
               ok: false,
-              error: `${ex.name} Set #${s.set_number} requires reps greater than 0.`,
+              error: `${ex.name} Set #${s.set_number} weight must be between 0 and 1,500 kg.`,
+            };
+          }
+          const rawReps = Number(s.reps_input.trim());
+          const reps = Math.round(rawReps);
+          if (!Number.isFinite(rawReps) || reps <= 0 || reps > 1000) {
+            return {
+              ok: false,
+              error: `${ex.name} Set #${s.set_number} requires reps between 1 and 1,000.`,
             };
           }
           flatSets.push({
@@ -742,13 +700,35 @@ export default function GymPage() {
             created_at: s.created_at,
           });
         } else {
-          const durationMin = Number(s.duration_input) || 0;
+          const trimmedDur = s.duration_input.trim();
+          const rawDuration = trimmedDur === "" ? 0 : Number(trimmedDur);
+          if (!Number.isFinite(rawDuration) || rawDuration < 0 || rawDuration > 1440) {
+            return {
+              ok: false,
+              error: `${ex.name} Set #${s.set_number} duration must be between 0 and 1,440 minutes.`,
+            };
+          }
+          const trimmedDist = s.distance_input.trim();
+          const rawDistance = trimmedDist === "" ? 0 : Number(trimmedDist);
+          if (!Number.isFinite(rawDistance) || rawDistance < 0) {
+            return {
+              ok: false,
+              error: `${ex.name} Set #${s.set_number} distance must be 0 or greater.`,
+            };
+          }
+          const durationMin = rawDuration;
           const distanceKm = resolveCanonicalDistanceKm({
             originalDistanceKm: s.original_distance_km,
             originalDisplayInput: s.original_distance_display,
             currentInput: s.distance_input,
             unit: distUnit,
           });
+          if (distanceKm > 500) {
+            return {
+              ok: false,
+              error: `${ex.name} Set #${s.set_number} distance must be 500 km or less.`,
+            };
+          }
 
           if (durationMin <= 0 && distanceKm <= 0) {
             return {
@@ -840,56 +820,18 @@ export default function GymPage() {
           saved.sets.length
         } completed sets${prCount > 0 ? `, ${prCount} new strength PR!` : ""}).`,
       });
+    } catch (err) {
+      setIsSaveConfirmModalOpen(false);
+      setFeedback({
+        tone: "error",
+        text:
+          err instanceof Error
+            ? err.message
+            : "Could not save workout to the database. Your active workout draft is still preserved.",
+      });
     } finally {
       setIsSavingSession(false);
     }
-  };
-
-  const handleCreateCustomExercise = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (customExName.trim().length < 2) return;
-
-    const created = await addCustomExercise({
-      name: customExName,
-      muscle_group: customExMuscle,
-      equipment: customExEquipment || "Bodyweight",
-      tracking_type: customExType,
-    });
-
-    setCustomExName("");
-    setIsCustomExerciseModalOpen(false);
-    setFeedback({
-      tone: "success",
-      text: `Added custom ${created.tracking_type} exercise "${created.name}".`,
-    });
-  };
-
-  const handleCreateTemplate = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newTplName.trim() || newTplItems.length === 0) return;
-
-    await createTemplate({
-      name: newTplName,
-      exercises: newTplItems.map((item) => ({
-        exercise_id: item.exercise_id,
-        target_sets: Math.min(
-          20,
-          Math.max(1, Math.round(Number(item.target_sets) || 3))
-        ),
-        target_reps: Math.min(
-          200,
-          Math.max(1, Math.round(Number(item.target_reps) || 10))
-        ),
-        rest_sec: item.rest_sec,
-      })),
-    });
-
-    setNewTplName("");
-    setIsTemplateModalOpen(false);
-    setFeedback({
-      tone: "success",
-      text: `Created workout routine template "${newTplName}".`,
-    });
   };
 
   const filteredCatalog = exercises.filter((ex) => {
@@ -916,20 +858,6 @@ export default function GymPage() {
     return `${formatDisplayNumber(
       formatWeightValue(latestSet.weight_kg ?? 0, weightUnit)
     )} ${weightUnit} x ${latestSet.reps ?? 0} reps`;
-  };
-
-  const formatSessionDuration = (
-    startIso: string,
-    endIso: string | null | undefined
-  ): string | null => {
-    if (!endIso) return null;
-    const startMs = Date.parse(startIso);
-    const endMs = Date.parse(endIso);
-    if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) {
-      return null;
-    }
-    const mins = Math.max(1, Math.round((endMs - startMs) / 60000));
-    return `${mins} min`;
   };
 
   return (
@@ -1000,257 +928,24 @@ export default function GymPage() {
       </div>
 
       {feedback && (
-        <div
-          role={feedback.tone === "error" ? "alert" : "status"}
-          className={`ui-popup-enter rounded-2xl border p-3 text-xs sm:text-sm font-medium flex items-center justify-between gap-3 ${
-            feedback.tone === "error"
-              ? "border-[var(--status-danger)] bg-[var(--status-danger-bg)] text-[var(--status-danger)]"
-              : "border-[var(--status-success)] bg-[var(--status-success-bg)] text-[var(--status-success)]"
-          }`}
-        >
-          <span className="inline-flex items-center gap-2">
-            {feedback.tone === "error" ? (
-              <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
-            ) : (
-              <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
-            )}
-            <span>{feedback.text}</span>
-          </span>
-          <button
-            type="button"
-            onClick={() => setFeedback(null)}
-            className="ui-btn rounded-full px-3 py-1 text-xs font-semibold hover:bg-[var(--bg-surface)]/40 shrink-0"
-          >
-            Dismiss
-          </button>
-        </div>
+        <FeedbackBanner
+          tone={feedback.tone}
+          text={feedback.text}
+          onDismiss={() => setFeedback(null)}
+        />
       )}
 
       {/* Built-in Rest Timer Control Bar (Always accessible with Pause button and customizable rest time) */}
-      <Card
-        className={`p-3.5 sm:p-4 space-y-3 transition-colors duration-200 ${
-          restRunning
-            ? "border-[var(--accent-primary)] bg-[var(--bg-muted)]"
-            : "border-[var(--border-strong)] bg-[var(--bg-muted)]"
-        }`}
-      >
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="h-10 w-10 rounded-full bg-[var(--accent-primary)] text-white flex items-center justify-center shrink-0">
-              <Timer className="h-5 w-5" aria-hidden="true" />
-            </div>
-            <div>
-              <div className="text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)]">
-                Rest Timer
-              </div>
-              <RestTimerClockDisplay restRunning={restRunning} />
-            </div>
-          </div>
-        </div>
-
-        <div className="space-y-2.5">
-          {(() => {
-            const presetMatchIndex = REST_PRESETS.indexOf(
-              effectiveRestSec as (typeof REST_PRESETS)[number]
-            );
-            const isPresetSelected =
-              !isCustomRestFocused && presetMatchIndex !== -1;
-            const isCustomSlotActive =
-              isCustomRestFocused || presetMatchIndex === -1;
-
-            return (
-              <>
-                <div
-                  role="group"
-                  aria-label="Rest duration presets"
-                  className="w-full rounded-full border border-[var(--border-strong)] bg-[var(--bg-surface)] p-1"
-                >
-                  <div className="relative grid grid-cols-4 items-center">
-                    <span
-                      aria-hidden="true"
-                      style={
-                        {
-                          "--tab-index": isPresetSelected ? presetMatchIndex : 0,
-                        } as React.CSSProperties
-                      }
-                      className={`segmented-pill-4-inline pointer-events-none absolute inset-y-0 left-0 w-1/4 rounded-full bg-[var(--accent-primary)] ${
-                        isPresetSelected ? "opacity-100" : "opacity-0"
-                      }`}
-                    />
-                    {REST_PRESETS.map((presetSec, idx) => {
-                      const isSelected =
-                        isPresetSelected && presetMatchIndex === idx;
-                      return (
-                        <button
-                          key={presetSec}
-                          type="button"
-                          onClick={() => {
-                            setIsCustomRestFocused(false);
-                            applyCustomRestSeconds(presetSec, true);
-                          }}
-                          className={`relative z-10 min-h-[38px] rounded-full px-2 py-1 text-xs font-bold tabular-nums transition-colors duration-200 ${
-                            isSelected
-                              ? "text-white"
-                              : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                          }`}
-                        >
-                          {presetSec}s
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div
-                  className={`w-full inline-flex items-center justify-between rounded-full border bg-[var(--bg-surface)] p-1 gap-1 transition-colors duration-200 ${
-                    isCustomSlotActive
-                      ? "border-[var(--accent-primary)]"
-                      : "border-[var(--border-strong)]"
-                  }`}
-                >
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => stepCustomRestSeconds(-5)}
-                    aria-label="Decrease rest time by 5 seconds"
-                  >
-                    <ChevronLeft className="h-4 w-4" aria-hidden="true" />
-                    <span>-5s</span>
-                  </Button>
-
-                  <label
-                    htmlFor="custom-rest-sec-input"
-                    className="min-w-[112px] px-2 text-center leading-tight cursor-text"
-                  >
-                    <div className="inline-flex items-baseline justify-center gap-1 text-xs font-bold text-[var(--text-primary)] tabular-nums">
-                      <input
-                        id="custom-rest-sec-input"
-                        type="number"
-                        inputMode="numeric"
-                        min={15}
-                        max={600}
-                        step={5}
-                        aria-label="Custom rest duration in seconds"
-                        value={customRestDraft ?? String(profile.default_rest_sec)}
-                        onFocus={(e) => {
-                          setIsCustomRestFocused(true);
-                          e.currentTarget.select();
-                        }}
-                        onChange={(e) => {
-                          setCustomRestDraft(e.target.value);
-                        }}
-                        onBlur={() => {
-                          setIsCustomRestFocused(false);
-                          if (customRestDraft !== null) {
-                            const parsed = Number(customRestDraft);
-                            if (Number.isFinite(parsed) && parsed > 0) {
-                              applyCustomRestSeconds(parsed, true);
-                            } else {
-                              setCustomRestDraft(null);
-                            }
-                          }
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") {
-                            e.currentTarget.blur();
-                          } else if (e.key === "ArrowUp") {
-                            e.preventDefault();
-                            stepCustomRestSeconds(5);
-                          } else if (e.key === "ArrowDown") {
-                            e.preventDefault();
-                            stepCustomRestSeconds(-5);
-                          }
-                        }}
-                        className="w-10 bg-transparent text-right text-xs font-bold text-[var(--text-primary)] tabular-nums focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                      />
-                      <span>sec</span>
-                    </div>
-                    <div
-                      className={`text-[11px] font-mono ${
-                        isCustomSlotActive
-                          ? "text-[var(--accent-text)] font-semibold"
-                          : "text-[var(--text-secondary)]"
-                      }`}
-                    >
-                      Custom Rest
-                    </div>
-                  </label>
-
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => stepCustomRestSeconds(5)}
-                    aria-label="Increase rest time by 5 seconds"
-                  >
-                    <span>+5s</span>
-                    <ChevronRight className="h-4 w-4" aria-hidden="true" />
-                  </Button>
-                </div>
-              </>
-            );
-          })()}
-
-          {restHasRemaining ? (
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 w-full">
-              <Button
-                variant="secondary"
-                size="sm"
-                className="w-full"
-                onClick={toggleRest}
-              >
-                {restRunning ? (
-                  <>
-                    <Pause className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Pause</span>
-                  </>
-                ) : (
-                  <>
-                    <Play className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Resume</span>
-                  </>
-                )}
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                className="w-full"
-                onClick={() => adjustRest(-15)}
-              >
-                <span>-15s</span>
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                className="w-full"
-                onClick={() => adjustRest(15)}
-              >
-                <span>+15s</span>
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="w-full"
-                onClick={resetRest}
-              >
-                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Reset</span>
-              </Button>
-            </div>
-          ) : (
-            <Button
-              variant="secondary"
-              size="sm"
-              className="w-full"
-              onClick={() => startRestCountdown(effectiveRestSec)}
-            >
-              <Play className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Start {effectiveRestSec}s Rest</span>
-            </Button>
-          )}
-        </div>
-      </Card>
+      <GymRestTimerCard
+        effectiveRestSec={effectiveRestSec}
+        restRunning={restRunning}
+        restHasRemaining={restHasRemaining}
+        onCommitRestSec={applyCustomRestSeconds}
+        onStartRest={startRestCountdown}
+        onToggleRest={toggleRest}
+        onAdjustRest={adjustRest}
+        onResetRest={resetRest}
+      />
 
       <div
         key={activeTab}
@@ -1547,6 +1242,7 @@ export default function GymPage() {
                                   <Input
                                     id={`weight-${bIdx}-${sIdx}`}
                                     type="number"
+                                    min={0}
                                     step="0.5"
                                     className="tabular-nums"
                                     value={s.weight_input}
@@ -1568,6 +1264,8 @@ export default function GymPage() {
                                   <Input
                                     id={`reps-${bIdx}-${sIdx}`}
                                     type="number"
+                                    min={1}
+                                    max={1000}
                                     className="tabular-nums"
                                     value={s.reps_input}
                                     onChange={(e) =>
@@ -1600,6 +1298,8 @@ export default function GymPage() {
                                   <Input
                                     id={`dur-${bIdx}-${sIdx}`}
                                     type="number"
+                                    min={0}
+                                    max={1440}
                                     step="1"
                                     className="tabular-nums"
                                     value={s.duration_input}
@@ -1621,6 +1321,7 @@ export default function GymPage() {
                                   <Input
                                     id={`dist-${bIdx}-${sIdx}`}
                                     type="number"
+                                    min={0}
                                     step="0.1"
                                     className="tabular-nums"
                                     value={s.distance_input}
@@ -1719,616 +1420,90 @@ export default function GymPage() {
 
       {/* TAB 2: PAST WORKOUT LOGS */}
       {activeTab === "logs" && (
-        <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className="text-lg font-bold text-[var(--text-primary)]">
-                Past Workout Logs ({workoutSessions.length})
-              </h2>
-              <p className="hidden sm:block text-xs text-[var(--text-secondary)]">
-                Inspect completed sessions, review strength PRs, edit sets/duration, or delete logs.
-              </p>
-            </div>
-          </div>
-
-          {workoutSessions.length === 0 ? (
-            <Card className="border-dashed text-center py-8 space-y-2">
-              <Dumbbell
-                className="h-8 w-8 mx-auto text-[var(--text-secondary)]"
-                aria-hidden="true"
-              />
-              <h3 className="text-sm font-bold text-[var(--text-primary)]">
-                No workout logs recorded yet
-              </h3>
-              <p className="text-xs text-[var(--text-secondary)] max-w-sm mx-auto">
-                Complete and save a session in Live Logger to view your past workout logs here.
-              </p>
-            </Card>
-          ) : (
-            <Card className="p-0 sm:p-0 overflow-hidden">
-              <ul className="divide-y divide-[var(--border-default)]">
-                {workoutSessions.map((sess) => {
-                  const prSets = sess.sets.filter((s) => s.is_pr);
-                  const durLabel = formatSessionDuration(
-                    sess.started_at,
-                    sess.ended_at
-                  );
-                  const sessionExerciseNames = Array.from(
-                    new Set(
-                      sess.sets
-                        .map((s) => exerciseMap.get(s.exercise_id)?.name)
-                        .filter((n): n is string => Boolean(n))
-                    )
-                  );
-                  return (
-                    <li
-                      key={sess.id}
-                      className="p-3.5 sm:p-4 flex flex-wrap items-center justify-between gap-3"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="text-sm font-bold text-[var(--text-primary)]">
-                            {sess.name}
-                          </span>
-                          <span className="text-xs text-[var(--text-secondary)] tabular-nums">
-                            ({sess.sets.length} sets{durLabel ? ` | ${durLabel}` : ""})
-                          </span>
-                          {prSets.length > 0 && (
-                            <StatusTag tone="success">
-                              <Award className="h-3.5 w-3.5" aria-hidden="true" />
-                              <span>{prSets.length} Strength PR</span>
-                            </StatusTag>
-                          )}
-                        </div>
-                        {sessionExerciseNames.length > 0 && (
-                          <p className="text-xs text-[var(--text-secondary)] truncate mt-0.5">
-                            {sessionExerciseNames.join(", ")}
-                          </p>
-                        )}
-                        <p className="text-xs text-[var(--text-secondary)] font-mono mt-0.5">
-                          {new Date(sess.started_at).toLocaleString(undefined, {
-                            timeZone: profile.timezone,
-                          })}
-                        </p>
-                      </div>
-
-                      <div className="flex items-center gap-2">
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => loadExistingSessionForEdit(sess.id)}
-                        >
-                          <span>Edit Session</span>
-                        </Button>
-                        <Button
-                          variant="danger-ghost"
-                          size="icon"
-                          onClick={() => setPendingDeleteSessionId(sess.id)}
-                          aria-label={`Delete workout session ${sess.name}`}
-                        >
-                          <Trash2 className="h-4 w-4" aria-hidden="true" />
-                        </Button>
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
-            </Card>
-          )}
-        </div>
+        <GymLogsTab
+          workoutSessions={workoutSessions}
+          exerciseMap={exerciseMap}
+          timezone={profile.timezone}
+          onEditSession={loadExistingSessionForEdit}
+          onRequestDeleteSession={(id) => setPendingDeleteSessionId(id)}
+        />
       )}
 
       {/* TAB 3: WORKOUT TEMPLATES */}
       {activeTab === "templates" && (
-        <div className="space-y-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <h2 className="text-lg font-bold text-[var(--text-primary)]">
-                Reusable Workout Templates
-              </h2>
-              <p className="hidden sm:block text-xs text-[var(--text-secondary)]">
-                Launch a routine into the live logger or build your own split.
-              </p>
-            </div>
-            <Button
-              variant="primary"
-              size="sm"
-              onClick={() => setIsTemplateModalOpen(true)}
-            >
-              <Plus className="h-4 w-4" aria-hidden="true" />
-              <span>Create Routine Template</span>
-            </Button>
-          </div>
-
-          {templates.length === 0 ? (
-            <Card className="border-dashed text-center py-8 space-y-2">
-              <Dumbbell
-                className="h-8 w-8 mx-auto text-[var(--text-secondary)]"
-                aria-hidden="true"
-              />
-              <h3 className="text-sm font-bold text-[var(--text-primary)]">
-                No workout templates yet
-              </h3>
-              <p className="text-xs text-[var(--text-secondary)] max-w-sm mx-auto">
-                Create a custom split above to launch reusable routines into the Live Logger.
-              </p>
-            </Card>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {templates.map((tpl) => (
-                <Card
-                  key={tpl.id}
-                  className="space-y-3 flex flex-col justify-between"
-                >
-                  <div className="space-y-2">
-                    <div className="flex items-start justify-between gap-2">
-                      <h3 className="text-base font-bold text-[var(--text-primary)]">
-                        {tpl.name}
-                      </h3>
-                      <Button
-                        variant="danger-ghost"
-                        size="icon"
-                        onClick={() => void deleteTemplate(tpl.id)}
-                        aria-label={`Delete template ${tpl.name}`}
-                      >
-                        <Trash2 className="h-4 w-4" aria-hidden="true" />
-                      </Button>
-                    </div>
-
-                    <ul className="space-y-1 text-xs text-[var(--text-secondary)]">
-                      {tpl.exercises.map((te) => {
-                        const ex = exerciseMap.get(te.exercise_id);
-                        return (
-                          <li
-                            key={te.id}
-                            className="flex items-center justify-between py-1 border-b border-[var(--border-default)] last:border-none"
-                          >
-                            <span className="font-medium text-[var(--text-primary)]">
-                              {ex?.name ?? "Exercise"}
-                            </span>
-                            <span className="font-mono tabular-nums">
-                              {ex?.tracking_type === "cardio"
-                                ? "Cardio block"
-                                : `${te.target_sets} x ${te.target_reps} (${te.rest_sec}s rest)`}
-                            </span>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  </div>
-
-                  <Button
-                    variant="primary"
-                    className="w-full mt-3"
-                    onClick={() => loadTemplateIntoLogger(tpl.id, true)}
-                  >
-                    <Play className="h-4 w-4" aria-hidden="true" />
-                    <span>Start Routine in Logger</span>
-                  </Button>
-                </Card>
-              ))}
-            </div>
-          )}
-        </div>
+        <GymTemplatesTab
+          templates={templates}
+          exerciseMap={exerciseMap}
+          onOpenCreateTemplate={() => setIsTemplateModalOpen(true)}
+          onRequestDeleteTemplate={(id) => setPendingDeleteTemplateId(id)}
+          onStartTemplate={(id) => loadTemplateIntoLogger(id, true)}
+        />
       )}
 
-      {/* TAB 3: EXERCISE CATALOG */}
+      {/* TAB 4: EXERCISE CATALOG */}
       {activeTab === "catalog" && (
-        <div className="space-y-4">
-          <Card className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2 className="text-base font-bold text-[var(--text-primary)]">
-                  Exercise Library ({filteredCatalog.length} shown)
-                </h2>
-                <p className="hidden sm:block text-xs text-[var(--text-secondary)]">
-                  Pre-seeded strength & cardio movements plus your custom exercises.
-                </p>
-              </div>
-              <Button
-                variant="primary"
-                size="sm"
-                onClick={() => setIsCustomExerciseModalOpen(true)}
-              >
-                <Plus className="h-4 w-4" aria-hidden="true" />
-                <span>New Custom Exercise</span>
-              </Button>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <Label htmlFor="catalog-search">Search by Name or Equipment</Label>
-                <div className="relative">
-                  <Input
-                    id="catalog-search"
-                    placeholder="Search Bench, Cable, Cardio..."
-                    value={catalogSearch}
-                    onChange={(e) => setCatalogSearch(e.target.value)}
-                  />
-                </div>
-              </div>
-
-              <div>
-                <Label htmlFor="catalog-muscle">Filter by Muscle Group</Label>
-                <Select
-                  id="catalog-muscle"
-                  value={catalogMuscleFilter}
-                  onChange={(e) =>
-                    setCatalogMuscleFilter(
-                      e.target.value as MuscleGroup | "All"
-                    )
-                  }
-                >
-                  <option value="All">All Muscle Groups</option>
-                  {MUSCLE_GROUPS.map((mg) => (
-                    <option key={mg} value={mg}>
-                      {mg}
-                    </option>
-                  ))}
-                </Select>
-              </div>
-            </div>
-          </Card>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            {filteredCatalog.map((ex) => {
-              const lastSpec = formatLatestExerciseSpec(
-                ex,
-                lastExerciseHistoryMap.get(ex.id)
-              );
-              return (
-              <Card
-                key={ex.id}
-                className="flex flex-col justify-between gap-3 p-4 hover:border-[var(--border-strong)]"
-              >
-                <div>
-                  <div className="flex items-start justify-between gap-2">
-                    <h3 className="text-sm font-bold text-[var(--text-primary)]">
-                      {ex.name}
-                    </h3>
-                    {ex.is_custom && (
-                      <StatusTag tone="accent">Custom</StatusTag>
-                    )}
-                  </div>
-                  <p className="text-xs text-[var(--text-secondary)] mt-1">
-                    {ex.muscle_group} | {ex.equipment} |{" "}
-                    <span className="uppercase font-mono">
-                      {ex.tracking_type}
-                    </span>
-                  </p>
-                  {lastSpec && (
-                    <p className="text-[11px] font-mono text-[var(--accent-text)] mt-1 tabular-nums">
-                      Last: {lastSpec}
-                    </p>
-                  )}
-                </div>
-
-                <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--border-default)]">
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    className="flex-1"
-                    onClick={() => {
-                      addExerciseToWorkout(ex.id);
-                      switchGymTab("logger");
-                    }}
-                  >
-                    <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Add to Active Workout</span>
-                  </Button>
-
-                  {ex.is_custom && (
-                    <Button
-                      variant="danger-ghost"
-                      size="icon"
-                      onClick={async () => {
-                        const res = await deleteCustomExercise(ex.id);
-                        if (!res.ok && res.error) {
-                          setFeedback({ tone: "error", text: res.error });
-                        }
-                      }}
-                      aria-label={`Delete custom exercise ${ex.name}`}
-                    >
-                      <Trash2 className="h-4 w-4" aria-hidden="true" />
-                    </Button>
-                  )}
-                </div>
-              </Card>
-              );
-            })}
-          </div>
-        </div>
+        <GymCatalogTab
+          filteredCatalog={filteredCatalog}
+          catalogSearch={catalogSearch}
+          onChangeSearch={setCatalogSearch}
+          catalogMuscleFilter={catalogMuscleFilter}
+          onChangeMuscleFilter={setCatalogMuscleFilter}
+          lastExerciseHistoryMap={lastExerciseHistoryMap}
+          formatLatestSpec={formatLatestExerciseSpec}
+          onOpenCustomExercise={() => setIsCustomExerciseModalOpen(true)}
+          onAddExercise={(id) => {
+            addExerciseToWorkout(id);
+            switchGymTab("logger");
+          }}
+          onDeleteCustomExercise={async (id) => {
+            const res = await deleteCustomExercise(id);
+            if (!res.ok && res.error) {
+              setFeedback({ tone: "error", text: res.error });
+            }
+          }}
+        />
       )}
       </div>
 
       {/* Modal A: Add Exercise to Active Workout */}
-      <ModalDialog
+      <AddExerciseModal
         isOpen={isAddExerciseModalOpen}
         onClose={() => setIsAddExerciseModalOpen(false)}
-        title="Add Exercise to Active Session"
-        description="Select a strength or cardio movement from the library."
-      >
-        <div className="space-y-3">
-          <div className="flex items-center gap-2">
-            <Search
-              className="h-4 w-4 text-[var(--text-secondary)]"
-              aria-hidden="true"
-            />
-            <Input
-              aria-label="Filter exercises to add"
-              placeholder="Filter exercises..."
-              value={catalogSearch}
-              onChange={(e) => setCatalogSearch(e.target.value)}
-            />
-          </div>
-
-          <ul className="max-h-72 overflow-y-auto divide-y divide-[var(--border-default)] border border-[var(--border-default)] rounded-2xl">
-            {filteredCatalog.map((ex) => {
-              const lastSpec = formatLatestExerciseSpec(
-                ex,
-                lastExerciseHistoryMap.get(ex.id)
-              );
-              return (
-              <li
-                key={ex.id}
-                className="p-2.5 flex items-center justify-between gap-2 hover:bg-[var(--bg-muted)] transition-colors"
-              >
-                <div className="min-w-0">
-                  <div className="text-sm font-bold text-[var(--text-primary)] truncate">
-                    {ex.name}
-                  </div>
-                  <div className="text-xs text-[var(--text-secondary)] tabular-nums">
-                    {ex.muscle_group} ({ex.equipment})
-                    {lastSpec ? ` | Last: ${lastSpec}` : ""}
-                  </div>
-                </div>
-                <Button
-                  variant="primary"
-                  size="sm"
-                  onClick={() => addExerciseToWorkout(ex.id)}
-                >
-                  <span>Select</span>
-                </Button>
-              </li>
-              );
-            })}
-          </ul>
-        </div>
-      </ModalDialog>
+        exercises={exercises}
+        formatLatestSpec={(ex) =>
+          formatLatestExerciseSpec(ex, lastExerciseHistoryMap.get(ex.id))
+        }
+        onSelect={addExerciseToWorkout}
+      />
 
       {/* Modal B: Create Custom Exercise */}
-      <ModalDialog
+      <CustomExerciseModal
         isOpen={isCustomExerciseModalOpen}
         onClose={() => setIsCustomExerciseModalOpen(false)}
-        title="Create Custom Exercise"
-        description="Custom exercises are private to your account under RLS (is_custom = true)."
-      >
-        <form onSubmit={handleCreateCustomExercise} className="space-y-4">
-          <div>
-            <Label htmlFor="custom-ex-name">Exercise Name</Label>
-            <Input
-              id="custom-ex-name"
-              placeholder="e.g., Pendlay Barbell Row"
-              value={customExName}
-              onChange={(e) => setCustomExName(e.target.value)}
-              required
-            />
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div>
-              <Label htmlFor="custom-ex-muscle">Muscle Group</Label>
-              <Select
-                id="custom-ex-muscle"
-                value={customExMuscle}
-                onChange={(e) =>
-                  setCustomExMuscle(e.target.value as MuscleGroup)
-                }
-              >
-                {MUSCLE_GROUPS.map((m) => (
-                  <option key={m} value={m}>
-                    {m}
-                  </option>
-                ))}
-              </Select>
-            </div>
-
-            <div>
-              <Label htmlFor="custom-ex-equip">Equipment</Label>
-              <Input
-                id="custom-ex-equip"
-                value={customExEquipment}
-                onChange={(e) => setCustomExEquipment(e.target.value)}
-                required
-              />
-            </div>
-
-            <div>
-              <Label htmlFor="custom-ex-type">Tracking Type</Label>
-              <Select
-                id="custom-ex-type"
-                value={customExType}
-                onChange={(e) =>
-                  setCustomExType(e.target.value as TrackingType)
-                }
-              >
-                <option value="strength">Strength (Weight x Reps)</option>
-                <option value="cardio">Cardio (Duration & Distance)</option>
-              </Select>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-2.5 pt-2">
-            <Button
-              type="button"
-              variant="outline"
-              className="w-full"
-              onClick={() => setIsCustomExerciseModalOpen(false)}
-            >
-              <span>Cancel</span>
-            </Button>
-            <Button type="submit" variant="primary" className="w-full">
-              <span>Save Custom Exercise</span>
-            </Button>
-          </div>
-        </form>
-      </ModalDialog>
+        onCreate={async (input) => {
+          const created = await addCustomExercise(input);
+          setIsCustomExerciseModalOpen(false);
+          setFeedback({
+            tone: "success",
+            text: `Added custom ${created.tracking_type} exercise "${created.name}".`,
+          });
+        }}
+      />
 
       {/* Modal C: Create Workout Template */}
-      <ModalDialog
+      <CreateTemplateModal
         isOpen={isTemplateModalOpen}
         onClose={() => setIsTemplateModalOpen(false)}
-        title="Create Workout Routine Template"
-        description="Save a reusable routine for Push, Pull, Legs, or Upper/Lower days."
-      >
-        <form onSubmit={handleCreateTemplate} className="space-y-4">
-          <div>
-            <Label htmlFor="new-tpl-name">Routine Name</Label>
-            <Input
-              id="new-tpl-name"
-              placeholder="e.g., Upper Body Hypertrophy"
-              value={newTplName}
-              onChange={(e) => setNewTplName(e.target.value)}
-              required
-            />
-          </div>
-
-          <div className="space-y-2.5">
-            {newTplItems.map((item, idx) => (
-              <div
-                key={idx}
-                className="grid grid-cols-12 gap-2 items-end rounded-2xl border border-[var(--border-default)] bg-[var(--bg-muted)] p-3"
-              >
-                <div className="col-span-12 sm:col-span-6">
-                  <Label htmlFor={`tpl-ex-${idx}`}>Exercise</Label>
-                  <Select
-                    id={`tpl-ex-${idx}`}
-                    value={item.exercise_id}
-                    onChange={(e) =>
-                      setNewTplItems((prev) =>
-                        prev.map((row, i) =>
-                          i === idx
-                            ? { ...row, exercise_id: e.target.value }
-                            : row
-                        )
-                      )
-                    }
-                  >
-                    {exercises.map((ex) => (
-                      <option
-                        key={ex.id}
-                        value={ex.id}
-                        data-subtitle={`${ex.muscle_group} (${ex.equipment})`}
-                      >
-                        {ex.name}
-                      </option>
-                    ))}
-                  </Select>
-                </div>
-
-                <div className="col-span-4 sm:col-span-2">
-                  <Label htmlFor={`tpl-sets-${idx}`}>Sets</Label>
-                  <Input
-                    id={`tpl-sets-${idx}`}
-                    type="number"
-                    min={1}
-                    max={20}
-                    value={item.target_sets}
-                    onChange={(e) =>
-                      setNewTplItems((prev) =>
-                        prev.map((row, i) =>
-                          i === idx
-                            ? {
-                                ...row,
-                                target_sets: e.target.value,
-                              }
-                            : row
-                        )
-                      )
-                    }
-                  />
-                </div>
-
-                <div className="col-span-4 sm:col-span-2">
-                  <Label htmlFor={`tpl-reps-${idx}`}>Reps</Label>
-                  <Input
-                    id={`tpl-reps-${idx}`}
-                    type="number"
-                    min={1}
-                    max={200}
-                    value={item.target_reps}
-                    onChange={(e) =>
-                      setNewTplItems((prev) =>
-                        prev.map((row, i) =>
-                          i === idx
-                            ? {
-                                ...row,
-                                target_reps: e.target.value,
-                              }
-                            : row
-                        )
-                      )
-                    }
-                  />
-                </div>
-
-                <div className="col-span-4 sm:col-span-2 flex justify-end">
-                  <Button
-                    variant="danger-ghost"
-                    size="icon"
-                    onClick={() =>
-                      setNewTplItems((prev) =>
-                        prev.filter((_, i) => i !== idx)
-                      )
-                    }
-                    disabled={newTplItems.length <= 1}
-                    aria-label="Remove exercise from routine"
-                  >
-                    <Trash2 className="h-4 w-4" aria-hidden="true" />
-                  </Button>
-                </div>
-              </div>
-            ))}
-          </div>
-
-          <div className="space-y-2.5 pt-2">
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              className="w-full"
-              onClick={() =>
-                setNewTplItems((prev) => [
-                  ...prev,
-                  {
-                    exercise_id: exercises[0]?.id ?? "",
-                    target_sets: "3",
-                    target_reps: "10",
-                    rest_sec: 90,
-                  },
-                ])
-              }
-            >
-              <Plus className="h-4 w-4" aria-hidden="true" />
-              <span>Add Exercise Row</span>
-            </Button>
-
-            <div className="grid grid-cols-2 gap-2.5 w-full">
-              <Button
-                type="button"
-                variant="outline"
-                className="w-full"
-                onClick={() => setIsTemplateModalOpen(false)}
-              >
-                <span>Cancel</span>
-              </Button>
-              <Button type="submit" variant="primary" className="w-full">
-                <span>Save Routine</span>
-              </Button>
-            </div>
-          </div>
-        </form>
-      </ModalDialog>
+        exercises={exercises}
+        onCreate={async (input) => {
+          await createTemplate(input);
+          setIsTemplateModalOpen(false);
+          setFeedback({
+            tone: "success",
+            text: `Created workout routine template "${input.name}".`,
+          });
+        }}
+      />
 
       {/* Modal D: Confirm Finish / Update Workout Session */}
       <ModalDialog
@@ -2475,15 +1650,30 @@ export default function GymPage() {
           <ConfirmDialog
             isOpen={Boolean(pendingDeleteSessionId)}
             onClose={() => setPendingDeleteSessionId(null)}
+            isBusy={isDeletingSession}
             onConfirm={async () => {
-              if (!pendingDeleteSessionId) return;
+              if (!pendingDeleteSessionId || isDeletingSession) return;
               const idToDelete = pendingDeleteSessionId;
-              setPendingDeleteSessionId(null);
-              await deleteWorkoutSession(idToDelete);
-              setFeedback({
-                tone: "success",
-                text: `Deleted workout log "${targetSession?.name ?? "Session"}".`,
-              });
+              setIsDeletingSession(true);
+              try {
+                await deleteWorkoutSession(idToDelete);
+                setPendingDeleteSessionId(null);
+                setFeedback({
+                  tone: "success",
+                  text: `Deleted workout log "${targetSession?.name ?? "Session"}".`,
+                });
+              } catch (err) {
+                setPendingDeleteSessionId(null);
+                setFeedback({
+                  tone: "error",
+                  text:
+                    err instanceof Error
+                      ? err.message
+                      : "Could not delete workout log.",
+                });
+              } finally {
+                setIsDeletingSession(false);
+              }
             }}
             title="Delete Workout Log?"
             message={
@@ -2498,7 +1688,54 @@ export default function GymPage() {
         );
       })()}
 
-      {/* Modal G: Confirm Replace Active Workout */}
+      {/* Modal G: Confirm Delete Workout Template */}
+      {(() => {
+        const targetTemplate = pendingDeleteTemplateId
+          ? templates.find((t) => t.id === pendingDeleteTemplateId) ?? null
+          : null;
+        return (
+          <ConfirmDialog
+            isOpen={Boolean(pendingDeleteTemplateId)}
+            onClose={() => setPendingDeleteTemplateId(null)}
+            isBusy={isDeletingTemplate}
+            onConfirm={async () => {
+              if (!pendingDeleteTemplateId || isDeletingTemplate) return;
+              const idToDelete = pendingDeleteTemplateId;
+              setIsDeletingTemplate(true);
+              try {
+                await deleteTemplate(idToDelete);
+                setPendingDeleteTemplateId(null);
+                setFeedback({
+                  tone: "success",
+                  text: `Deleted workout template "${targetTemplate?.name ?? "Routine"}".`,
+                });
+              } catch (err) {
+                setPendingDeleteTemplateId(null);
+                setFeedback({
+                  tone: "error",
+                  text:
+                    err instanceof Error
+                      ? err.message
+                      : "Could not delete workout template.",
+                });
+              } finally {
+                setIsDeletingTemplate(false);
+              }
+            }}
+            title="Delete Workout Template?"
+            message={
+              targetTemplate
+                ? `Remove "${targetTemplate.name}" (${targetTemplate.exercises.length} exercises)? Existing past workout logs will be kept.`
+                : "Remove this workout template?"
+            }
+            confirmLabel="Delete Template"
+            cancelLabel="Keep Template"
+            tone="danger"
+          />
+        );
+      })()}
+
+      {/* Modal H: Confirm Replace Active Workout */}
       <ConfirmDialog
         isOpen={Boolean(pendingReplaceConfirm)}
         onClose={() => setPendingReplaceConfirm(null)}

@@ -14,11 +14,14 @@ import {
 import type { MealType } from "@/lib/store";
 import {
   FoodLogInputSchema,
+  type FoodLogFormValues,
   type FoodLogInput,
   SavedFoodInputSchema,
+  type SavedFoodFormValues,
   type SavedFoodInput,
   AIReviewFormSchema,
   type AIReviewFormInput,
+  type AIReviewFormValues,
   type DetectedFoodItem,
 } from "@/lib/schemas";
 
@@ -29,36 +32,72 @@ export const MEAL_SLOTS: Array<{ key: MealType; title: string }> = [
   { key: "snack", title: "Snacks" },
 ];
 
-async function lookupFoodNutrition(rawName: string): Promise<{
+export interface QuotaInfo {
+  limit: number;
+  used: number;
+  remaining: number;
+  scanDate: string;
+}
+
+type LookupNutritionEstimate = {
   calories_kcal: number;
   protein_g: number;
   carbs_g: number;
   fat_g: number;
-} | null> {
+  source?: "ai" | "dictionary";
+  aiFallback?: boolean;
+};
+
+type LookupNutritionResult =
+  | {
+      ok: true;
+      estimate: LookupNutritionEstimate;
+      quota?: QuotaInfo;
+    }
+  | { ok: false; message: string; quota?: QuotaInfo };
+
+async function lookupFoodNutrition(
+  rawName: string
+): Promise<LookupNutritionResult> {
   try {
     const res = await fetch("/api/ai/estimate-food", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ foodName: rawName }),
     });
-    if (res.ok) {
-      const data = (await res.json()) as {
-        estimate?: {
-          calories_kcal: number;
-          protein_g: number;
-          carbs_g: number;
-          fat_g: number;
-        };
-      };
-      return data.estimate ?? null;
+    const data = (await res.json().catch(() => ({}))) as {
+      estimate?: LookupNutritionEstimate;
+      quota?: QuotaInfo;
+      refundedQuota?: QuotaInfo;
+      error?: string | { message?: string };
+    };
+    const nextQuota = data.quota ?? data.refundedQuota;
+    if (res.ok && data.estimate) {
+      return { ok: true, estimate: data.estimate, quota: nextQuota };
     }
+    const apiErrorMessage =
+      typeof data.error === "string"
+        ? data.error
+        : data.error?.message;
+    return {
+      ok: false,
+      quota: nextQuota,
+      message:
+        apiErrorMessage ||
+        (res.status === 429
+          ? "Daily AI nutrition lookup limit reached. Enter nutrition values manually."
+          : "Could not calculate nutrition right now. Enter values manually."),
+    };
   } catch {
-    // Offline or network error
+    return {
+      ok: false,
+      message:
+        "Could not reach nutrition lookup while offline. Enter values manually.",
+    };
   }
-  return null;
 }
 
-export interface AiReviewModalProps {
+interface AiReviewModalProps {
   isOpen: boolean;
   onClose: () => void;
   heading: string;
@@ -75,7 +114,15 @@ export function AiReviewModal({
   initialItems,
   onConfirm,
 }: AiReviewModalProps) {
-  const aiReviewForm = useForm<AIReviewFormInput>({
+  const [prevOpen, setPrevOpen] = useState(isOpen);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  if (isOpen !== prevOpen) {
+    setPrevOpen(isOpen);
+    if (isOpen) {
+      setSubmitError(null);
+    }
+  }
+  const aiReviewForm = useForm<AIReviewFormValues, unknown, AIReviewFormInput>({
     resolver: zodResolver(AIReviewFormSchema),
     defaultValues: {
       meal_type: "lunch",
@@ -83,6 +130,8 @@ export function AiReviewModal({
       items: initialItems,
     },
   });
+
+  const aiErrors = aiReviewForm.formState.errors;
 
   const {
     fields: aiItems,
@@ -103,6 +152,17 @@ export function AiReviewModal({
     }
   }, [isOpen, selectedDate, initialItems, aiReviewForm]);
 
+  const handleConfirmSubmit = async (values: AIReviewFormInput) => {
+    setSubmitError(null);
+    try {
+      await onConfirm(values);
+    } catch (err) {
+      setSubmitError(
+        err instanceof Error ? err.message : "Failed to save reviewed meal items."
+      );
+    }
+  };
+
   return (
     <ModalDialog
       isOpen={isOpen}
@@ -111,10 +171,18 @@ export function AiReviewModal({
       description="Inspect and edit detected food items, serving sizes, calories, and macros before saving to your logbook."
     >
       <form
-        onSubmit={aiReviewForm.handleSubmit(onConfirm)}
+        onSubmit={aiReviewForm.handleSubmit(handleConfirmSubmit)}
         className="space-y-4"
         noValidate
       >
+        {submitError && (
+          <p
+            role="alert"
+            className="text-xs font-semibold text-[var(--status-danger)]"
+          >
+            {submitError}
+          </p>
+        )}
         <div className="grid grid-cols-2 gap-3">
           <div>
             <Label htmlFor="ai-review-meal">Meal Slot</Label>
@@ -133,11 +201,24 @@ export function AiReviewModal({
               type="date"
               {...aiReviewForm.register("log_date")}
             />
+            {aiErrors.log_date && (
+              <p className="mt-1 text-xs text-[var(--status-danger)]">
+                {aiErrors.log_date.message}
+              </p>
+            )}
           </div>
         </div>
 
+        {aiErrors.items?.root?.message && (
+          <p className="text-xs text-[var(--status-danger)]" role="alert">
+            {aiErrors.items.root.message}
+          </p>
+        )}
+
         <div className="space-y-3">
-          {aiItems.map((field, index) => (
+          {aiItems.map((field, index) => {
+            const itemError = aiErrors.items?.[index];
+            return (
             <div
               key={field.id}
               className="rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-muted)] p-3.5 space-y-3"
@@ -166,6 +247,11 @@ export function AiReviewModal({
                     id={`ai-item-name-${index}`}
                     {...aiReviewForm.register(`items.${index}.name`)}
                   />
+                  {itemError?.name && (
+                    <p className="mt-1 text-xs text-[var(--status-danger)]">
+                      {itemError.name.message}
+                    </p>
+                  )}
                 </div>
                 <div>
                   <Label htmlFor={`ai-item-serving-${index}`}>
@@ -175,6 +261,11 @@ export function AiReviewModal({
                     id={`ai-item-serving-${index}`}
                     {...aiReviewForm.register(`items.${index}.serving_size`)}
                   />
+                  {itemError?.serving_size && (
+                    <p className="mt-1 text-xs text-[var(--status-danger)]">
+                      {itemError.serving_size.message}
+                    </p>
+                  )}
                 </div>
               </div>
 
@@ -187,6 +278,11 @@ export function AiReviewModal({
                     className="tabular-nums"
                     {...aiReviewForm.register(`items.${index}.calories_kcal`)}
                   />
+                  {itemError?.calories_kcal && (
+                    <p className="mt-1 text-[11px] text-[var(--status-danger)]">
+                      {itemError.calories_kcal.message}
+                    </p>
+                  )}
                 </div>
                 <div>
                   <Label htmlFor={`ai-item-p-${index}`}>Protein (g)</Label>
@@ -197,6 +293,11 @@ export function AiReviewModal({
                     className="tabular-nums"
                     {...aiReviewForm.register(`items.${index}.protein_g`)}
                   />
+                  {itemError?.protein_g && (
+                    <p className="mt-1 text-[11px] text-[var(--status-danger)]">
+                      {itemError.protein_g.message}
+                    </p>
+                  )}
                 </div>
                 <div>
                   <Label htmlFor={`ai-item-c-${index}`}>Carbs (g)</Label>
@@ -207,6 +308,11 @@ export function AiReviewModal({
                     className="tabular-nums"
                     {...aiReviewForm.register(`items.${index}.carbs_g`)}
                   />
+                  {itemError?.carbs_g && (
+                    <p className="mt-1 text-[11px] text-[var(--status-danger)]">
+                      {itemError.carbs_g.message}
+                    </p>
+                  )}
                 </div>
                 <div>
                   <Label htmlFor={`ai-item-f-${index}`}>Fat (g)</Label>
@@ -217,10 +323,16 @@ export function AiReviewModal({
                     className="tabular-nums"
                     {...aiReviewForm.register(`items.${index}.fat_g`)}
                   />
+                  {itemError?.fat_g && (
+                    <p className="mt-1 text-[11px] text-[var(--status-danger)]">
+                      {itemError.fat_g.message}
+                    </p>
+                  )}
                 </div>
               </div>
             </div>
-          ))}
+          );
+          })}
         </div>
 
         <div className="space-y-2.5 pt-2">
@@ -249,12 +361,22 @@ export function AiReviewModal({
               type="button"
               variant="outline"
               className="w-full"
+              disabled={aiReviewForm.formState.isSubmitting}
               onClick={onClose}
             >
               <span>Cancel</span>
             </Button>
-            <Button type="submit" variant="primary" className="w-full">
-              <span>Confirm & Save to Logbook</span>
+            <Button
+              type="submit"
+              variant="primary"
+              className="w-full"
+              disabled={aiReviewForm.formState.isSubmitting}
+            >
+              <span>
+                {aiReviewForm.formState.isSubmitting
+                  ? "Saving..."
+                  : "Confirm & Save to Logbook"}
+              </span>
             </Button>
           </div>
         </div>
@@ -263,11 +385,12 @@ export function AiReviewModal({
   );
 }
 
-export interface ManualFoodModalProps {
+interface ManualFoodModalProps {
   isOpen: boolean;
   onClose: () => void;
   selectedDate: string;
   defaultMealType: MealType;
+  onQuotaUpdate?: (quota: QuotaInfo) => void;
   onSubmitManual: (
     values: FoodLogInput,
     saveAlsoToLibrary: boolean
@@ -279,13 +402,27 @@ export function ManualFoodModal({
   onClose,
   selectedDate,
   defaultMealType,
+  onQuotaUpdate,
   onSubmitManual,
 }: ManualFoodModalProps) {
+  const [prevOpen, setPrevOpen] = useState(isOpen);
   const [saveAlsoToLibrary, setSaveAlsoToLibrary] = useState(false);
   const [isCalculating, setIsCalculating] = useState(false);
   const [calcHint, setCalcHint] = useState<string | null>(null);
+  const [calcTone, setCalcTone] = useState<"success" | "warning">("success");
+  const [submitError, setSubmitError] = useState<string | null>(null);
 
-  const manualForm = useForm<FoodLogInput>({
+  if (isOpen !== prevOpen) {
+    setPrevOpen(isOpen);
+    if (isOpen) {
+      setSaveAlsoToLibrary(false);
+      setCalcHint(null);
+      setCalcTone("success");
+      setSubmitError(null);
+    }
+  }
+
+  const manualForm = useForm<FoodLogFormValues, unknown, FoodLogInput>({
     resolver: zodResolver(FoodLogInputSchema),
     defaultValues: {
       log_date: selectedDate,
@@ -313,8 +450,6 @@ export function ManualFoodModal({
         fat_g: 8,
         source: "manual",
       });
-      setSaveAlsoToLibrary(false);
-      setCalcHint(null);
     }
   }, [isOpen, selectedDate, defaultMealType, manualForm]);
 
@@ -333,13 +468,16 @@ export function ManualFoodModal({
     setCalcHint(null);
 
     try {
-      const estimate = await lookupFoodNutrition(rawName);
-      if (!estimate) {
-        setCalcHint(
-          "Could not reach nutrition lookup while offline or rate-limited. Enter values manually."
-        );
+      const result = await lookupFoodNutrition(rawName);
+      if (result.quota && onQuotaUpdate) {
+        onQuotaUpdate(result.quota);
+      }
+      if (!result.ok) {
+        setCalcTone("warning");
+        setCalcHint(result.message);
         return;
       }
+      const { estimate } = result;
 
       manualForm.setValue("calories_kcal", estimate.calories_kcal, {
         shouldValidate: true,
@@ -357,16 +495,31 @@ export function ManualFoodModal({
         shouldValidate: true,
         shouldDirty: true,
       });
-      setCalcHint(
-        `Calculated for "${rawName}": ${estimate.calories_kcal} kcal (${estimate.protein_g}g P, ${estimate.carbs_g}g C, ${estimate.fat_g}g F)`
-      );
+      if (estimate.aiFallback) {
+        setCalcTone("warning");
+        setCalcHint(
+          `AI unavailable — filled placeholder estimate for "${rawName}" (${estimate.calories_kcal} kcal). Review before saving.`
+        );
+      } else {
+        setCalcTone("success");
+        setCalcHint(
+          `Calculated for "${rawName}": ${estimate.calories_kcal} kcal (${estimate.protein_g}g P, ${estimate.carbs_g}g C, ${estimate.fat_g}g F)`
+        );
+      }
     } finally {
       setIsCalculating(false);
     }
   };
 
   const handleSubmit = async (values: FoodLogInput) => {
-    await onSubmitManual(values, saveAlsoToLibrary);
+    setSubmitError(null);
+    try {
+      await onSubmitManual(values, saveAlsoToLibrary);
+    } catch (err) {
+      setSubmitError(
+        err instanceof Error ? err.message : "Failed to save food log."
+      );
+    }
   };
 
   return (
@@ -381,6 +534,14 @@ export function ManualFoodModal({
         className="space-y-4"
         noValidate
       >
+        {submitError && (
+          <p
+            role="alert"
+            className="text-xs font-semibold text-[var(--status-danger)]"
+          >
+            {submitError}
+          </p>
+        )}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <Label htmlFor="manual-meal-type">Meal Slot</Label>
@@ -452,7 +613,13 @@ export function ManualFoodModal({
             </p>
           )}
           {calcHint && !manualForm.formState.errors.name && (
-            <p className="mt-1 text-xs font-medium text-[var(--status-success)] tabular-nums">
+            <p
+              className={`mt-1 text-xs font-medium tabular-nums ${
+                calcTone === "warning"
+                  ? "text-[var(--status-danger)]"
+                  : "text-[var(--status-success)]"
+              }`}
+            >
               {calcHint}
             </p>
           )}
@@ -539,12 +706,22 @@ export function ManualFoodModal({
             type="button"
             variant="outline"
             className="w-full"
+            disabled={manualForm.formState.isSubmitting}
             onClick={onClose}
           >
             <span>Cancel</span>
           </Button>
-          <Button type="submit" variant="primary" className="w-full">
-            <span>Save Food Log</span>
+          <Button
+            type="submit"
+            variant="primary"
+            className="w-full"
+            disabled={manualForm.formState.isSubmitting}
+          >
+            <span>
+              {manualForm.formState.isSubmitting
+                ? "Saving..."
+                : "Save Food Log"}
+            </span>
           </Button>
         </div>
       </form>
@@ -552,20 +729,35 @@ export function ManualFoodModal({
   );
 }
 
-export interface SavedFoodModalProps {
+interface SavedFoodModalProps {
   isOpen: boolean;
   onClose: () => void;
+  onQuotaUpdate?: (quota: QuotaInfo) => void;
   onCreateSavedFood: (values: SavedFoodInput) => Promise<void>;
 }
 
 export function SavedFoodModal({
   isOpen,
   onClose,
+  onQuotaUpdate,
   onCreateSavedFood,
 }: SavedFoodModalProps) {
+  const [prevOpen, setPrevOpen] = useState(isOpen);
   const [isCalculatingSaved, setIsCalculatingSaved] = useState(false);
+  const [calcHint, setCalcHint] = useState<string | null>(null);
+  const [calcTone, setCalcTone] = useState<"success" | "warning">("success");
+  const [submitError, setSubmitError] = useState<string | null>(null);
 
-  const savedFoodForm = useForm<SavedFoodInput>({
+  if (isOpen !== prevOpen) {
+    setPrevOpen(isOpen);
+    if (isOpen) {
+      setCalcHint(null);
+      setCalcTone("success");
+      setSubmitError(null);
+    }
+  }
+
+  const savedFoodForm = useForm<SavedFoodFormValues, unknown, SavedFoodInput>({
     resolver: zodResolver(SavedFoodInputSchema),
     defaultValues: {
       name: "",
@@ -601,17 +793,19 @@ export function SavedFoodModal({
     }
 
     savedFoodForm.clearErrors("name");
+    setCalcHint(null);
     setIsCalculatingSaved(true);
     try {
-      const estimate = await lookupFoodNutrition(rawName);
-      if (!estimate) {
-        savedFoodForm.setError("name", {
-          type: "manual",
-          message:
-            "Could not reach nutrition lookup while offline or rate-limited. Enter values manually.",
-        });
+      const result = await lookupFoodNutrition(rawName);
+      if (result.quota && onQuotaUpdate) {
+        onQuotaUpdate(result.quota);
+      }
+      if (!result.ok) {
+        setCalcTone("warning");
+        setCalcHint(result.message);
         return;
       }
+      const { estimate } = result;
 
       savedFoodForm.setValue("calories_kcal", estimate.calories_kcal, {
         shouldValidate: true,
@@ -629,8 +823,30 @@ export function SavedFoodModal({
         shouldValidate: true,
         shouldDirty: true,
       });
+      if (estimate.aiFallback) {
+        setCalcTone("warning");
+        setCalcHint(
+          `AI unavailable — filled placeholder estimate for "${rawName}" (${estimate.calories_kcal} kcal). Review before saving.`
+        );
+      } else {
+        setCalcTone("success");
+        setCalcHint(
+          `Calculated for "${rawName}": ${estimate.calories_kcal} kcal (${estimate.protein_g}g P, ${estimate.carbs_g}g C, ${estimate.fat_g}g F)`
+        );
+      }
     } finally {
       setIsCalculatingSaved(false);
+    }
+  };
+
+  const handleSubmitSaved = async (values: SavedFoodInput) => {
+    setSubmitError(null);
+    try {
+      await onCreateSavedFood(values);
+    } catch (err) {
+      setSubmitError(
+        err instanceof Error ? err.message : "Failed to save food to library."
+      );
     }
   };
 
@@ -642,10 +858,18 @@ export function SavedFoodModal({
       description="Save a frequently eaten food or meal for one-tap logging."
     >
       <form
-        onSubmit={savedFoodForm.handleSubmit(onCreateSavedFood)}
+        onSubmit={savedFoodForm.handleSubmit(handleSubmitSaved)}
         className="space-y-4"
         noValidate
       >
+        {submitError && (
+          <p
+            role="alert"
+            className="text-xs font-semibold text-[var(--status-danger)]"
+          >
+            {submitError}
+          </p>
+        )}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <Label htmlFor="sf-name">Food Name</Label>
@@ -678,6 +902,17 @@ export function SavedFoodModal({
             {savedFoodForm.formState.errors.name && (
               <p className="mt-1 text-xs font-medium text-[var(--status-danger)]">
                 {savedFoodForm.formState.errors.name.message}
+              </p>
+            )}
+            {calcHint && !savedFoodForm.formState.errors.name && (
+              <p
+                className={`mt-1 text-xs font-medium tabular-nums ${
+                  calcTone === "warning"
+                    ? "text-[var(--status-danger)]"
+                    : "text-[var(--status-success)]"
+                }`}
+              >
+                {calcHint}
               </p>
             )}
           </div>
@@ -763,12 +998,22 @@ export function SavedFoodModal({
             type="button"
             variant="outline"
             className="w-full"
+            disabled={savedFoodForm.formState.isSubmitting}
             onClick={onClose}
           >
             <span>Cancel</span>
           </Button>
-          <Button type="submit" variant="primary" className="w-full">
-            <span>Save to Library</span>
+          <Button
+            type="submit"
+            variant="primary"
+            className="w-full"
+            disabled={savedFoodForm.formState.isSubmitting}
+          >
+            <span>
+              {savedFoodForm.formState.isSubmitting
+                ? "Saving..."
+                : "Save to Library"}
+            </span>
           </Button>
         </div>
       </form>

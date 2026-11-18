@@ -11,7 +11,7 @@ vi.mock("@supabase/ssr", () => ({
   })),
 }));
 
-import { middleware } from "@/middleware";
+import { proxy as middleware } from "@/proxy";
 import { getAuthCallbackUrl, normalizeSiteOrigin } from "@/lib/supabase/config";
 
 describe("middleware auth & callback routing", () => {
@@ -125,5 +125,31 @@ describe("middleware auth & callback routing", () => {
         process.env.NEXT_PUBLIC_VERCEL_PROJECT_PRODUCTION_URL = prevVercelProd;
       }
     }
+  });
+
+  it("emits unique per-request CSP nonces without unsafe-inline in script-src", async () => {
+    mockGetUser.mockResolvedValue({
+      data: {
+        user: {
+          id: "11111111-1111-4111-8111-111111111111",
+          email_confirmed_at: "2026-11-15T10:00:00.000Z",
+        },
+      },
+    });
+
+    const resA = await middleware(new NextRequest("http://localhost:3000/"));
+    const resB = await middleware(new NextRequest("http://localhost:3000/"));
+
+    const cspA = resA.headers.get("Content-Security-Policy") ?? "";
+    const cspB = resB.headers.get("Content-Security-Policy") ?? "";
+
+    const nonceMatchA = cspA.match(/script-src[^;]*'nonce-([^']+)'/);
+    const nonceMatchB = cspB.match(/script-src[^;]*'nonce-([^']+)'/);
+
+    expect(nonceMatchA?.[1]).toBeTruthy();
+    expect(nonceMatchB?.[1]).toBeTruthy();
+    expect(nonceMatchA?.[1]).not.toBe(nonceMatchB?.[1]);
+    expect(cspA).toContain("'strict-dynamic'");
+    expect(cspA).not.toMatch(/script-src[^;]*'unsafe-inline'/);
   });
 });

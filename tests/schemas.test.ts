@@ -3,8 +3,9 @@ import {
   OnboardingSchema,
   FoodLogInputSchema,
   AIMealAnalysisResponseSchema,
-  WorkoutSetInputSchema,
-  BodyMetricInputSchema,
+  AIReviewFormSchema,
+  AIFoodTextEstimateSchema,
+  AnalyzeMealRequestSchema,
 } from "@/lib/schemas";
 
 describe("schemas module (Zod validation for forms and AI vision output)", () => {
@@ -51,52 +52,83 @@ describe("schemas module (Zod validation for forms and AI vision output)", () =>
     expect(invalidFood.success).toBe(false);
   });
 
-  it("enforces strength vs cardio constraints on WorkoutSetInputSchema", () => {
-    const strengthValid = WorkoutSetInputSchema.safeParse({
-      tracking_type: "strength",
-      set_number: 1,
-      weight_kg: 60,
-      reps: 10,
-      completed: true,
-    });
-    expect(strengthValid.success).toBe(true);
+  it("caps AI meal analysis and review item arrays at 25 items and validates text nutrition estimates", () => {
+    const sampleItem = {
+      name: "Egg",
+      serving_size: "1 large",
+      calories_kcal: 72,
+      protein_g: 6.3,
+      carbs_g: 0.4,
+      fat_g: 4.8,
+    };
+    const oversizedItems = Array.from({ length: 26 }, () => sampleItem);
 
-    const strengthMissingReps = WorkoutSetInputSchema.safeParse({
-      tracking_type: "strength",
-      set_number: 1,
-      weight_kg: 60,
-      reps: 0,
-      completed: true,
-    });
-    expect(strengthMissingReps.success).toBe(false);
+    expect(
+      AIMealAnalysisResponseSchema.safeParse({
+        is_food: true,
+        meal_name: "Huge Meal",
+        items: oversizedItems,
+      }).success
+    ).toBe(false);
 
-    const cardioValid = WorkoutSetInputSchema.safeParse({
-      tracking_type: "cardio",
-      set_number: 1,
-      duration_min: 25,
-      distance_km: 4.2,
-      completed: true,
-    });
-    expect(cardioValid.success).toBe(true);
+    expect(
+      AIReviewFormSchema.safeParse({
+        meal_type: "lunch",
+        log_date: "2026-11-18",
+        items: oversizedItems,
+      }).success
+    ).toBe(false);
+
+    expect(
+      AIFoodTextEstimateSchema.safeParse({
+        calories_kcal: 350,
+        protein_g: 30,
+        carbs_g: 25,
+        fat_g: 12,
+      }).success
+    ).toBe(true);
+
+    expect(
+      AIFoodTextEstimateSchema.safeParse({
+        calories_kcal: -10,
+        protein_g: 30,
+        carbs_g: 25,
+        fat_g: 12,
+      }).success
+    ).toBe(false);
   });
 
-  it("validates BodyMetricInputSchema with weight only (no body fat percentage)", () => {
-    const valid = BodyMetricInputSchema.safeParse({
-      log_date: "2026-11-15",
-      weight_display: 74.5,
-    });
-    expect(valid.success).toBe(true);
-    if (valid.success) {
-      expect(valid.data).toEqual({
-        log_date: "2026-11-15",
-        weight_display: 74.5,
-      });
-    }
+  it("verifies image magic bytes in AnalyzeMealRequestSchema and rejects forged prefixes", () => {
+    // Valid JPEG SOI header: FF D8 FF E0
+    const jpegBytes = Buffer.from([
+      0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01,
+    ]).toString("base64");
+    expect(
+      AnalyzeMealRequestSchema.safeParse({
+        imageBase64: `data:image/jpeg;base64,${jpegBytes}`,
+      }).success
+    ).toBe(true);
 
-    const invalid = BodyMetricInputSchema.safeParse({
-      log_date: "2026-11-15",
-      weight_display: 0,
-    });
-    expect(invalid.success).toBe(false);
+    // Valid PNG header: 89 50 4E 47 0D 0A 1A 0A
+    const pngBytes = Buffer.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+    ]).toString("base64");
+    expect(
+      AnalyzeMealRequestSchema.safeParse({
+        imageBase64: `data:image/png;base64,${pngBytes}`,
+      }).success
+    ).toBe(true);
+
+    // Spoofed prefix containing ASCII text / mismatched PNG bytes under JPEG prefix
+    expect(
+      AnalyzeMealRequestSchema.safeParse({
+        imageBase64: `data:image/jpeg;base64,${pngBytes}`,
+      }).success
+    ).toBe(false);
+    expect(
+      AnalyzeMealRequestSchema.safeParse({
+        imageBase64: "data:image/jpeg;base64,QUFBQUFBQUFBQUFBQUFBQUFBQUFBQQ==",
+      }).success
+    ).toBe(false);
   });
 });

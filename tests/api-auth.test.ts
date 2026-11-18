@@ -21,7 +21,12 @@ import { POST as analyzeMeal } from "@/app/api/ai/analyze-meal/route";
 import { POST as estimateFood } from "@/app/api/ai/estimate-food/route";
 import { resetEstimateFoodRateLimiter } from "@/lib/ai/rate-limit";
 import { AIMealAnalysisResponseSchema } from "@/lib/schemas";
-import { isValidUuid, makeId } from "@/lib/store";
+import {
+  isValidUuid,
+  makeId,
+  resolveRestoredDeletedTemplateIds,
+  shouldKeepLocalOnError,
+} from "@/lib/store";
 
 describe("AI route auth & demo cookie isolation", () => {
   const originalUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -186,5 +191,37 @@ describe("AI route auth & demo cookie isolation", () => {
     });
     const res = await analyzeMeal(hugeReq);
     expect(res.status).toBe(413);
+  });
+
+  it("classifies offline/RLS errors cleanly via shouldKeepLocalOnError and preserves deleted starter templates", () => {
+    expect(shouldKeepLocalOnError(null)).toBe(true);
+    expect(shouldKeepLocalOnError({ code: "42501", message: "permission denied" })).toBe(true);
+    expect(shouldKeepLocalOnError({ code: "PGRST205", message: "schema cache miss" })).toBe(true);
+    expect(shouldKeepLocalOnError({ message: "Failed to fetch" })).toBe(true);
+    expect(shouldKeepLocalOnError({ code: "23503", message: "foreign key violation" })).toBe(false);
+
+    vi.stubGlobal("navigator", { onLine: false });
+    try {
+      expect(shouldKeepLocalOnError({ code: "23503", message: "foreign key violation" })).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+
+    // Even when deletedTemplateIds is empty in a cached snapshot, missing starter IDs or persistedIds keep them deleted
+    expect(
+      resolveRestoredDeletedTemplateIds(
+        {
+          deletedTemplateIds: [],
+          templates: [
+            { id: "20000000-0000-4000-8000-000000000002" },
+            { id: "custom-template-1" },
+          ],
+        },
+        ["20000000-0000-4000-8000-000000000003"]
+      ).sort()
+    ).toEqual([
+      "20000000-0000-4000-8000-000000000001",
+      "20000000-0000-4000-8000-000000000003",
+    ]);
   });
 });

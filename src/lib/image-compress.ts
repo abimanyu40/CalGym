@@ -14,7 +14,8 @@ export async function compressMealImageToDataUrl(file: File): Promise<string> {
     );
   }
 
-  if (!file.type.startsWith("image/")) {
+  const hasImageExtension = /\.(jpe?g|png|webp)$/i.test(lowerName);
+  if (!file.type.startsWith("image/") && !(file.type === "" && hasImageExtension)) {
     throw new Error("Please select a valid JPEG, PNG, or WebP image file.");
   }
 

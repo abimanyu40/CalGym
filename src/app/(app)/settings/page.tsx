@@ -1,27 +1,33 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { useForm } from "react-hook-form";
+import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
   Check,
-  CheckCircle2,
   LogOut,
   Smartphone,
   Sun,
   Moon,
   Monitor,
+  Trash2,
 } from "lucide-react";
 import {
   Button,
   Card,
+  ConfirmDialog,
+  FeedbackBanner,
   Input,
   Label,
   Select,
   StatusTag,
 } from "@/components/ui/primitives";
 import { useCalGym } from "@/lib/store";
-import { SettingsSchema, type SettingsInput } from "@/lib/schemas";
+import {
+  SettingsSchema,
+  type SettingsFormValues,
+  type SettingsInput,
+} from "@/lib/schemas";
 import {
   formatDisplayNumber,
   formatDistanceValue,
@@ -36,14 +42,28 @@ import {
 } from "@/lib/dates";
 
 export default function SettingsPage() {
-  const { profile, isReady, updateProfile, signOutUser, isDemoMode } =
-    useCalGym();
-  const [savedBanner, setSavedBanner] = useState<string | null>(null);
+  const {
+    profile,
+    isReady,
+    updateProfile,
+    signOutUser,
+    deleteAccount,
+    isDemoMode,
+  } = useCalGym();
+  const [savedBanner, setSavedBanner] = useState<{
+    tone: "success" | "error";
+    text: string;
+  } | null>(null);
+  const [isDeleteAccountOpen, setIsDeleteAccountOpen] = useState(false);
+  const [isDeletingAccount, setIsDeletingAccount] = useState(false);
+  const [deleteAccountError, setDeleteAccountError] = useState<string | null>(
+    null
+  );
 
   const tzOptions = getTimezoneOptions(profile.timezone);
   const detectedTimezone = getSafeTimeZone();
 
-  const form = useForm<SettingsInput>({
+  const form = useForm<SettingsFormValues, unknown, SettingsInput>({
     resolver: zodResolver(SettingsSchema),
     defaultValues: {
       weight_unit: profile.weight_unit,
@@ -58,7 +78,11 @@ export default function SettingsPage() {
   });
 
   useEffect(() => {
-    if (!isReady || form.formState.isDirty) return;
+    if (!isReady) return;
+    form.setValue("weight_unit", profile.weight_unit, { shouldDirty: false });
+    form.setValue("theme", profile.theme, { shouldDirty: false });
+    form.setValue("timezone", profile.timezone, { shouldDirty: false });
+    if (form.formState.isDirty) return;
     form.reset({
       weight_unit: profile.weight_unit,
       timezone: profile.timezone,
@@ -71,8 +95,9 @@ export default function SettingsPage() {
     });
   }, [isReady, profile, form]);
 
-  const watchedUnit = form.watch("weight_unit");
-  const watchedTheme = form.watch("theme");
+  const watchedUnit = useWatch({ control: form.control, name: "weight_unit" });
+  const watchedTheme = useWatch({ control: form.control, name: "theme" });
+  const watchedTimezone = useWatch({ control: form.control, name: "timezone" });
 
   const sample100LbsInKg = formatDisplayNumber(
     formatWeightValue(lbsToKg(100), "kg")
@@ -82,14 +107,31 @@ export default function SettingsPage() {
   );
 
   const onSubmit = async (values: SettingsInput) => {
-    await updateProfile({
-      ...values,
+    const result = await updateProfile({
+      calorie_target_kcal: values.calorie_target_kcal,
+      protein_target_g: values.protein_target_g,
+      carbs_target_g: values.carbs_target_g,
+      fat_target_g: values.fat_target_g,
+      default_rest_sec: values.default_rest_sec,
       onboarding_completed: true,
     });
-    form.reset(values);
-    setSavedBanner(
-      `Saved preferences: ${values.weight_unit.toUpperCase()} units, ${values.calorie_target_kcal} kcal fixed daily budget, ${values.theme} theme.`
-    );
+    if (!result.ok) {
+      setSavedBanner({
+        tone: "error",
+        text: result.error ?? "Could not save preferences to database.",
+      });
+      return;
+    }
+    form.reset({
+      ...values,
+      weight_unit: profile.weight_unit,
+      timezone: profile.timezone,
+      theme: profile.theme,
+    });
+    setSavedBanner({
+      tone: "success",
+      text: `Saved preferences: ${profile.weight_unit.toUpperCase()} units, ${values.calorie_target_kcal} kcal fixed daily budget, ${profile.theme} theme.`,
+    });
   };
 
   return (
@@ -104,22 +146,11 @@ export default function SettingsPage() {
       </div>
 
       {savedBanner && (
-        <div
-          role="status"
-          className="ui-popup-enter rounded-2xl border border-[var(--status-success)] bg-[var(--status-success-bg)] p-3 text-xs sm:text-sm font-medium text-[var(--status-success)] flex items-center justify-between gap-2"
-        >
-          <span className="inline-flex items-center gap-2">
-            <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>{savedBanner}</span>
-          </span>
-          <button
-            type="button"
-            onClick={() => setSavedBanner(null)}
-            className="ui-btn rounded-full px-3 py-1 text-xs font-semibold hover:bg-[var(--bg-surface)]/40 shrink-0"
-          >
-            Dismiss
-          </button>
-        </div>
+        <FeedbackBanner
+          tone={savedBanner.tone}
+          text={savedBanner.text}
+          onDismiss={() => setSavedBanner(null)}
+        />
       )}
 
       <form
@@ -159,8 +190,8 @@ export default function SettingsPage() {
                     value="kg"
                     {...form.register("weight_unit")}
                     onChange={() => {
-                      form.setValue("weight_unit", "kg");
-                      updateProfile({ weight_unit: "kg" });
+                      form.setValue("weight_unit", "kg", { shouldDirty: false });
+                      void updateProfile({ weight_unit: "kg" });
                     }}
                     className="h-4 w-4 accent-[var(--accent-primary)]"
                   />
@@ -181,8 +212,10 @@ export default function SettingsPage() {
                     value="lbs"
                     {...form.register("weight_unit")}
                     onChange={() => {
-                      form.setValue("weight_unit", "lbs");
-                      updateProfile({ weight_unit: "lbs" });
+                      form.setValue("weight_unit", "lbs", {
+                        shouldDirty: false,
+                      });
+                      void updateProfile({ weight_unit: "lbs" });
                     }}
                     className="h-4 w-4 accent-[var(--accent-primary)]"
                   />
@@ -222,8 +255,10 @@ export default function SettingsPage() {
                         value={item.value}
                         {...form.register("theme")}
                         onChange={() => {
-                          form.setValue("theme", item.value);
-                          updateProfile({ theme: item.value });
+                          form.setValue("theme", item.value, {
+                            shouldDirty: false,
+                          });
+                          void updateProfile({ theme: item.value });
                         }}
                         className="sr-only"
                       />
@@ -282,14 +317,26 @@ export default function SettingsPage() {
                 <Label htmlFor="settings-tz" className="mb-0">
                   Timezone (UTC Offset)
                 </Label>
-                {form.watch("timezone") !== detectedTimezone && (
+                {watchedTimezone !== detectedTimezone && (
                   <button
                     type="button"
-                    onClick={() => {
-                      form.setValue("timezone", detectedTimezone);
-                      updateProfile({ timezone: detectedTimezone });
+                    onClick={async () => {
+                      form.setValue("timezone", detectedTimezone, {
+                        shouldDirty: false,
+                      });
+                      const res = await updateProfile({
+                        timezone: detectedTimezone,
+                      });
                       setSavedBanner(
-                        `Timezone updated to ${formatTimezoneWithUtcOffset(detectedTimezone)}.`
+                        res.ok
+                          ? {
+                              tone: "success",
+                              text: `Timezone updated to ${formatTimezoneWithUtcOffset(detectedTimezone)}.`,
+                            }
+                          : {
+                              tone: "error",
+                              text: res.error ?? "Could not update timezone.",
+                            }
                       );
                     }}
                     className="ui-btn rounded-full bg-[var(--accent-subtle)] text-[var(--accent-subtle-text)] border border-[var(--accent-primary)]/40 px-2.5 py-1 text-xs font-bold hover:border-[var(--accent-primary)]"
@@ -301,12 +348,20 @@ export default function SettingsPage() {
               <Select
                 id="settings-tz"
                 {...form.register("timezone")}
-                onChange={(e) => {
+                onChange={async (e) => {
                   const nextTz = e.target.value;
-                  form.setValue("timezone", nextTz);
-                  updateProfile({ timezone: nextTz });
+                  form.setValue("timezone", nextTz, { shouldDirty: false });
+                  const res = await updateProfile({ timezone: nextTz });
                   setSavedBanner(
-                    `Timezone updated to ${formatTimezoneWithUtcOffset(nextTz)}.`
+                    res.ok
+                      ? {
+                          tone: "success",
+                          text: `Timezone updated to ${formatTimezoneWithUtcOffset(nextTz)}.`,
+                        }
+                      : {
+                          tone: "error",
+                          text: res.error ?? "Could not update timezone.",
+                        }
                   );
                 }}
               >
@@ -365,9 +420,18 @@ export default function SettingsPage() {
           </div>
 
           <div className="pt-2">
-            <Button type="submit" variant="primary" className="w-full">
+            <Button
+              type="submit"
+              variant="primary"
+              className="w-full"
+              disabled={form.formState.isSubmitting}
+            >
               <Check className="h-4 w-4" aria-hidden="true" />
-              <span>Save All Preferences</span>
+              <span>
+                {form.formState.isSubmitting
+                  ? "Saving..."
+                  : "Save All Preferences"}
+              </span>
             </Button>
           </div>
         </Card>
@@ -427,17 +491,67 @@ export default function SettingsPage() {
             </p>
           </div>
 
-          <Button
-            type="button"
-            variant="danger"
-            onClick={signOutUser}
-            className="w-full"
-          >
-            <LogOut className="h-4 w-4" aria-hidden="true" />
-            <span>Sign Out of CalGym</span>
-          </Button>
+          <div className="space-y-2.5 pt-2">
+            {deleteAccountError && (
+              <p
+                role="alert"
+                className="text-xs font-medium text-[var(--status-danger)]"
+              >
+                {deleteAccountError}
+              </p>
+            )}
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={signOutUser}
+              className="w-full"
+            >
+              <LogOut className="h-4 w-4" aria-hidden="true" />
+              <span>Sign Out of CalGym</span>
+            </Button>
+            <Button
+              type="button"
+              variant="danger"
+              onClick={() => {
+                setDeleteAccountError(null);
+                setIsDeleteAccountOpen(true);
+              }}
+              className="w-full"
+            >
+              <Trash2 className="h-4 w-4" aria-hidden="true" />
+              <span>Delete Account &amp; Data</span>
+            </Button>
+          </div>
         </Card>
       </div>
+
+      <ConfirmDialog
+        isOpen={isDeleteAccountOpen}
+        onClose={() => {
+          if (!isDeletingAccount) setIsDeleteAccountOpen(false);
+        }}
+        onConfirm={async () => {
+          setIsDeletingAccount(true);
+          setDeleteAccountError(null);
+          const result = await deleteAccount();
+          setIsDeletingAccount(false);
+          if (!result.ok) {
+            setIsDeleteAccountOpen(false);
+            setDeleteAccountError(
+              result.error ?? "Failed to delete account. Please try again."
+            );
+          }
+        }}
+        title="Delete Account & All Data"
+        message={
+          isDemoMode
+            ? "This clears all locally stored workouts, food logs, saved meals, custom exercises, and body metrics from this browser."
+            : "This permanently deletes your account, food logs, workouts, custom exercises, templates, and body metrics from the server. This cannot be undone."
+        }
+        confirmLabel="Permanently Delete"
+        tone="danger"
+        isBusy={isDeletingAccount}
+      />
     </div>
   );
 }

@@ -1,18 +1,23 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
 import { useRouter } from "next/navigation";
-import { useForm } from "react-hook-form";
+import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Check, Compass } from "lucide-react";
 import {
   Button,
   Card,
+  FeedbackBanner,
   Input,
   Label,
   Select,
 } from "@/components/ui/primitives";
-import { OnboardingSchema, type OnboardingInput } from "@/lib/schemas";
+import {
+  OnboardingSchema,
+  type OnboardingFormValues,
+  type OnboardingInput,
+} from "@/lib/schemas";
 import { useCalGym } from "@/lib/store";
 import {
   formatTimezoneWithUtcOffset,
@@ -29,11 +34,11 @@ export default function OnboardingPage() {
 
   const {
     register,
+    control,
     handleSubmit,
-    watch,
     setValue,
     formState: { errors, isSubmitting },
-  } = useForm<OnboardingInput>({
+  } = useForm<OnboardingFormValues, unknown, OnboardingInput>({
     resolver: zodResolver(OnboardingSchema),
     defaultValues: {
       weight_unit: profile.weight_unit ?? "kg",
@@ -46,13 +51,21 @@ export default function OnboardingPage() {
     },
   });
 
-  const selectedUnit = watch("weight_unit");
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const selectedUnit = useWatch({ control, name: "weight_unit" });
 
   const onSubmit = async (values: OnboardingInput) => {
-    await updateProfile({
+    setSubmitError(null);
+    const result = await updateProfile({
       ...values,
       onboarding_completed: true,
     });
+    if (!result.ok) {
+      setSubmitError(
+        result.error ?? "Could not save your targets. Please try again."
+      );
+      return;
+    }
     router.push("/");
   };
 
@@ -66,6 +79,14 @@ export default function OnboardingPage() {
           Your daily calorie target stays fixed. Gym and cardio workouts are tracked alongside nutrition without inflating your food budget.
         </p>
       </div>
+
+      {submitError && (
+        <FeedbackBanner
+          tone="error"
+          text={submitError}
+          onDismiss={() => setSubmitError(null)}
+        />
+      )}
 
       <form onSubmit={handleSubmit(onSubmit)} className="space-y-5" noValidate>
         <fieldset className="space-y-2">

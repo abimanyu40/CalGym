@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import { Award, Calendar, Dumbbell, Utensils } from "lucide-react";
 import {
@@ -13,9 +13,11 @@ import {
 } from "@/components/ui/primitives";
 import { useCalGym } from "@/lib/store";
 import {
+  compareIsoTimestampsAsc,
   formatReadableLocalDate,
   getLocalDateString,
   getRecentLocalDateRange,
+  shiftLocalDate,
 } from "@/lib/dates";
 import {
   formatDisplayNumber,
@@ -54,6 +56,8 @@ export default function HistoryPage() {
     foodLogs,
     workoutSessions,
     bodyMetrics,
+    historyTruncated,
+    loadHistoryRange,
   } = useCalGym();
 
   const weightUnit = profile.weight_unit;
@@ -76,7 +80,10 @@ export default function HistoryPage() {
       setTabTransition({ dir, animateCss: !usedVt });
     });
   };
-  const [rangeDays, setRangeDays] = useState<7 | 30>(7);
+  const [historyRange, setHistoryRange] = useState<"7d" | "30d" | "90d" | "all">(
+    "7d"
+  );
+  const [loadingRange, setLoadingRange] = useState(false);
   const strengthExercises = useMemo(
     () => exercises.filter((e) => e.tracking_type === "strength"),
     [exercises]
@@ -91,10 +98,73 @@ export default function HistoryPage() {
     return m;
   }, [exercises]);
 
-  const dateWindow = useMemo(
-    () => getRecentLocalDateRange(todayDateStr, rangeDays),
-    [todayDateStr, rangeDays]
-  );
+  const sessionsByDate = useMemo(() => {
+    const map = new Map<string, typeof workoutSessions>();
+    for (const sess of workoutSessions) {
+      const dateStr = getLocalDateString(
+        new Date(sess.started_at),
+        profile.timezone
+      );
+      const list = map.get(dateStr);
+      if (list) list.push(sess);
+      else map.set(dateStr, [sess]);
+    }
+    return map;
+  }, [workoutSessions, profile.timezone]);
+
+  const dateWindow = useMemo(() => {
+    if (historyRange === "7d") return getRecentLocalDateRange(todayDateStr, 7);
+    if (historyRange === "30d") return getRecentLocalDateRange(todayDateStr, 30);
+    if (historyRange === "90d") return getRecentLocalDateRange(todayDateStr, 90);
+    let earliest: string | null = null;
+    for (const f of foodLogs) {
+      if (!earliest || f.log_date < earliest) earliest = f.log_date;
+    }
+    for (const m of bodyMetrics) {
+      if (!earliest || m.log_date < earliest) earliest = m.log_date;
+    }
+    for (const localDate of sessionsByDate.keys()) {
+      if (!earliest || localDate < earliest) earliest = localDate;
+    }
+    if (!earliest || earliest >= todayDateStr) {
+      return getRecentLocalDateRange(todayDateStr, 30);
+    }
+    const diffDays = Math.max(
+      30,
+      Math.round(
+        (Date.parse(`${todayDateStr}T12:00:00Z`) -
+          Date.parse(`${earliest}T12:00:00Z`)) /
+          86_400_000
+      ) + 1
+    );
+    return getRecentLocalDateRange(todayDateStr, diffDays);
+  }, [historyRange, todayDateStr, foodLogs, bodyMetrics, sessionsByDate]);
+
+  useEffect(() => {
+    let active = true;
+    const endTarget = todayDateStr;
+    const startTarget =
+      historyRange === "all"
+        ? "1970-01-01"
+        : historyRange === "7d"
+          ? shiftLocalDate(endTarget, -6)
+          : historyRange === "30d"
+            ? shiftLocalDate(endTarget, -29)
+            : shiftLocalDate(endTarget, -89);
+
+    Promise.resolve()
+      .then(() => {
+        if (active) setLoadingRange(true);
+        return loadHistoryRange(startTarget, endTarget);
+      })
+      .finally(() => {
+        if (active) setLoadingRange(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [historyRange, todayDateStr, loadHistoryRange]);
 
   const foodsByDate = useMemo(() => {
     const map = new Map<string, typeof foodLogs>();
@@ -114,21 +184,11 @@ export default function HistoryPage() {
     return map;
   }, [bodyMetrics]);
 
-  const sessionsByDate = useMemo(() => {
-    const map = new Map<string, typeof workoutSessions>();
-    for (const sess of workoutSessions) {
-      const dateStr = getLocalDateString(
-        new Date(sess.started_at),
-        profile.timezone
-      );
-      const list = map.get(dateStr);
-      if (list) list.push(sess);
-      else map.set(dateStr, [sess]);
-    }
-    return map;
-  }, [workoutSessions, profile.timezone]);
+  const rangeStartStr = dateWindow[0];
+  const rangeEndStr = dateWindow[dateWindow.length - 1];
 
   const calorieChartData = useMemo(() => {
+    if (historyTab !== "calories") return [];
     return dateWindow.map((dateStr) => {
       const dayFoods = foodsByDate.get(dateStr) ?? [];
       const kcal = dayFoods.reduce((s, f) => s + f.calories_kcal, 0);
@@ -139,23 +199,23 @@ export default function HistoryPage() {
         target_kcal: profile.calorie_target_kcal,
       };
     });
-  }, [dateWindow, foodsByDate, profile.calorie_target_kcal]);
+  }, [historyTab, dateWindow, foodsByDate, profile.calorie_target_kcal]);
 
   const weightChartData = useMemo(() => {
-    const startStr = dateWindow[0];
-    const endStr = dateWindow[dateWindow.length - 1];
+    if (historyTab !== "calories") return [];
     return bodyMetrics
-      .filter((m) => m.log_date >= startStr && m.log_date <= endStr)
+      .filter((m) => m.log_date >= rangeStartStr && m.log_date <= rangeEndStr)
       .map((m) => ({
         date: m.log_date,
         shortDate: m.log_date.slice(5),
         weight_display: formatWeightValue(m.weight_kg, weightUnit),
       }));
-  }, [bodyMetrics, dateWindow, weightUnit]);
+  }, [historyTab, bodyMetrics, rangeStartStr, rangeEndStr, weightUnit]);
 
   const strengthChartData = useMemo(() => {
+    if (historyTab !== "gym") return [];
     const sessionsChronological = workoutSessions.toSorted((a, b) =>
-      a.started_at.localeCompare(b.started_at)
+      compareIsoTimestampsAsc(a.started_at, b.started_at)
     );
 
     const points: Array<{
@@ -180,6 +240,12 @@ export default function HistoryPage() {
         new Date(sess.started_at),
         profile.timezone
       );
+      if (
+        historyRange !== "all" &&
+        (localDate < rangeStartStr || localDate > rangeEndStr)
+      ) {
+        continue;
+      }
       let maxWeightKg = 0;
       let best1RmKg = 0;
       let volKg = 0;
@@ -203,10 +269,20 @@ export default function HistoryPage() {
     }
 
     return points;
-  }, [workoutSessions, selectedExerciseId, profile.timezone, weightUnit]);
+  }, [
+    historyTab,
+    historyRange,
+    rangeStartStr,
+    rangeEndStr,
+    workoutSessions,
+    selectedExerciseId,
+    profile.timezone,
+    weightUnit,
+  ]);
 
   // All strength PR sets (V1 rule: PRs apply to strength exercises only)
   const strengthPrRecords = useMemo(() => {
+    if (historyTab !== "gym") return [];
     const records: Array<{
       id: string;
       exerciseName: string;
@@ -222,6 +298,12 @@ export default function HistoryPage() {
         new Date(sess.started_at),
         profile.timezone
       );
+      if (
+        historyRange !== "all" &&
+        (dateStr < rangeStartStr || dateStr > rangeEndStr)
+      ) {
+        continue;
+      }
       for (const s of sess.sets) {
         const ex = exerciseMap.get(s.exercise_id);
         if (
@@ -243,20 +325,40 @@ export default function HistoryPage() {
         }
       }
     }
-    return records.sort((a, b) => b.startedAt.localeCompare(a.startedAt));
-  }, [workoutSessions, exerciseMap, profile.timezone]);
+    return records.sort((a, b) =>
+      compareIsoTimestampsAsc(b.startedAt, a.startedAt)
+    );
+  }, [
+    historyTab,
+    historyRange,
+    rangeStartStr,
+    rangeEndStr,
+    workoutSessions,
+    exerciseMap,
+    profile.timezone,
+  ]);
 
   const calorieDays = useMemo(() => {
     const datesSet = new Set<string>([
       ...foodsByDate.keys(),
       ...weightByDate.keys(),
     ]);
-    return Array.from(datesSet).sort((a, b) => b.localeCompare(a));
-  }, [foodsByDate, weightByDate]);
+    return Array.from(datesSet)
+      .filter(
+        (d) =>
+          historyRange === "all" || (d >= rangeStartStr && d <= rangeEndStr)
+      )
+      .sort((a, b) => b.localeCompare(a));
+  }, [foodsByDate, weightByDate, historyRange, rangeStartStr, rangeEndStr]);
 
   const gymDays = useMemo(() => {
-    return Array.from(sessionsByDate.keys()).sort((a, b) => b.localeCompare(a));
-  }, [sessionsByDate]);
+    return Array.from(sessionsByDate.keys())
+      .filter(
+        (d) =>
+          historyRange === "all" || (d >= rangeStartStr && d <= rangeEndStr)
+      )
+      .sort((a, b) => b.localeCompare(a));
+  }, [sessionsByDate, historyRange, rangeStartStr, rangeEndStr]);
 
   const selectedExerciseName =
     exerciseMap.get(selectedExerciseId)?.name ?? "Barbell Bench Press";
@@ -325,48 +427,67 @@ export default function HistoryPage() {
           </div>
 
           <div className="rounded-full border border-[var(--border-strong)] bg-[var(--bg-muted)] p-1">
-            <div
-              role="group"
-              aria-label="Chart date range"
-              className="relative grid grid-cols-2"
-            >
-              <span
-                aria-hidden="true"
-                style={
-                  {
-                    "--tab-index": rangeDays === 7 ? 0 : 1,
-                  } as React.CSSProperties
-                }
-                className="segmented-pill-2 pointer-events-none absolute inset-y-0 left-0 w-1/2 rounded-full bg-[var(--accent-primary)]"
-              />
-              <button
-                type="button"
-                onClick={() => setRangeDays(7)}
-                aria-pressed={rangeDays === 7}
-                className={`relative z-10 min-h-[40px] rounded-full px-3.5 py-1 text-xs font-bold whitespace-nowrap transition-colors duration-200 ${
-                  rangeDays === 7
-                    ? "text-white"
-                    : "text-[var(--text-primary)] hover:text-[var(--accent-text)]"
-                }`}
-              >
-                Last 7 Days
-              </button>
-              <button
-                type="button"
-                onClick={() => setRangeDays(30)}
-                aria-pressed={rangeDays === 30}
-                className={`relative z-10 min-h-[40px] rounded-full px-3.5 py-1 text-xs font-bold whitespace-nowrap transition-colors duration-200 ${
-                  rangeDays === 30
-                    ? "text-white"
-                    : "text-[var(--text-primary)] hover:text-[var(--accent-text)]"
-                }`}
-              >
-                Last 30 Days
-              </button>
-            </div>
+            {(() => {
+              const ranges = [
+                { key: "7d" as const, label: "7D", aria: "Last 7 days" },
+                { key: "30d" as const, label: "30D", aria: "Last 30 days" },
+                { key: "90d" as const, label: "90D", aria: "Last 90 days" },
+                { key: "all" as const, label: "All", aria: "All logged history" },
+              ];
+              const activeIndex = Math.max(
+                0,
+                ranges.findIndex((r) => r.key === historyRange)
+              );
+              return (
+                <div
+                  role="group"
+                  aria-label="Chart and logbook history range"
+                  className="relative grid grid-cols-4"
+                >
+                  <span
+                    aria-hidden="true"
+                    style={
+                      {
+                        "--tab-index": activeIndex,
+                      } as React.CSSProperties
+                    }
+                    className="segmented-pill-4-inline pointer-events-none absolute inset-y-0 left-0 w-1/4 rounded-full bg-[var(--accent-primary)]"
+                  />
+                  {ranges.map((r) => (
+                    <button
+                      key={r.key}
+                      type="button"
+                      onClick={() => setHistoryRange(r.key)}
+                      aria-label={r.aria}
+                      aria-pressed={historyRange === r.key}
+                      className={`relative z-10 min-h-[40px] rounded-full px-3 py-1 text-xs font-bold whitespace-nowrap transition-colors duration-200 ${
+                        historyRange === r.key
+                          ? "text-white"
+                          : "text-[var(--text-primary)] hover:text-[var(--accent-text)]"
+                      }`}
+                    >
+                      {r.label}
+                    </button>
+                  ))}
+                </div>
+              );
+            })()}
           </div>
         </div>
       </div>
+
+      {(loadingRange || historyTruncated) && (
+        <div className="flex flex-wrap items-center gap-2">
+          {loadingRange && (
+            <StatusTag tone="neutral">Loading older history...</StatusTag>
+          )}
+          {historyTruncated && (
+            <StatusTag tone="warning">
+              Window cap reached (up to 10,000 logs / 2,500 sessions on initial load, or 50,000 / 12,500 per range). Narrow the range for older entries.
+            </StatusTag>
+          )}
+        </div>
+      )}
 
       <div
         key={historyTab}

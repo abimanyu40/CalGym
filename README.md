@@ -1,6 +1,6 @@
 # CalGym: Open-Source Calorie & Gym Tracker PWA (V1)
 
-CalGym is an MIT-licensed, mobile-first Progressive Web App (PWA) built with Next.js (App Router), TypeScript, Tailwind CSS, and Supabase. It combines AI-assisted meal photo calorie/macro tracking and gym workout tracking (strength and cardio) in one unified logbook.
+CalGym is an MIT-licensed, mobile-first Progressive Web App (PWA) built with Next.js 16 (App Router), React 19, TypeScript, Zod 4, Tailwind CSS, and Supabase. It combines AI-assisted meal photo calorie/macro tracking and gym workout tracking (strength and cardio) in one unified logbook.
 
 ## Core Capabilities
 
@@ -8,7 +8,7 @@ CalGym is an MIT-licensed, mobile-first Progressive Web App (PWA) built with Nex
 - **Fixed Daily Calorie Budget:** Daily `kcal` and macro targets (`Protein`, `Carbs`, `Fat`) stay fixed. Gym and cardio workouts are tracked alongside nutrition without adding calories back to the food budget.
 - **AI Meal Photo Scanner (10/Day Quota):**
   - Compresses phone camera or gallery photos client-side to JPEG under 2 MB (with explicit iPhone HEIC guidance).
-  - Server Route Handler `POST /api/ai/analyze-meal` enforces a 2 MB limit, 15s timeout, and atomic **reserve-first, refund-on-failure** daily quota (`increment_ai_scan_if_under_limit` and `decrement_ai_scan` RPCs via `SUPABASE_SERVICE_ROLE_KEY`).
+  - Server Route Handler `POST /api/ai/analyze-meal` enforces a 2 MB limit, 25s timeout, and atomic **reserve-first, refund-on-failure** daily quota (`increment_ai_scan_if_under_limit` and `decrement_ai_scan` RPCs via `SUPABASE_SERVICE_ROLE_KEY`).
   - Meal photos are discarded immediately after AI Vision analysis and are never stored.
   - **Mandatory Review/Edit Screen:** Users always inspect and adjust detected food items, serving sizes, `kcal`, and macros before saving to Breakfast, Lunch, Dinner, or Snacks.
 - **Gym & Workout Tracker:**
@@ -37,7 +37,7 @@ CalGym is an MIT-licensed, mobile-first Progressive Web App (PWA) built with Nex
    - `SUPABASE_SERVICE_ROLE_KEY` *(Server-only, never prefix with `NEXT_PUBLIC_`)*
    - `AI_API_BASE_URL`
    - `AI_API_KEY` *(Server-only)*
-   - `AI_VISION_MODEL=Haiku-5.5`
+   - `AI_VISION_MODEL=GPT-6 Astra`
    - `AI_DAILY_USER_LIMIT=10`
    - `AI_DAILY_GLOBAL_LIMIT=`
 
@@ -52,13 +52,15 @@ CalGym is an MIT-licensed, mobile-first Progressive Web App (PWA) built with Nex
 ## Supabase Database Setup
 
 1. Create a new project in [Supabase](https://supabase.com).
-2. Open the **SQL Editor** in your Supabase Dashboard and run the migration file:
+2. Open the **SQL Editor** in your Supabase Dashboard and run the migration files in order:
    - `supabase/migrations/0001_initial_schema.sql`
-3. This single migration creates:
-   - All 10 tables (`profiles`, `ai_scan_usage`, `food_logs`, `saved_foods`, `exercises`, `workout_templates`, `workout_template_exercises`, `workout_sessions`, `workout_sets`, `body_metrics`)
+   - `supabase/migrations/0002_hardening_rpcs.sql` *(Safe to apply idempotently on existing projects; adds advisory locks & stale-row pruning to the AI quota RPC, `api_rate_limits` + `consume_api_rate_limit`, `get_exercise_baselines`, `delete_user_account_data`, and transactional workout RPCs)*
+3. Together, these migrations create:
+   - All 11 tables (`profiles`, `ai_scan_usage`, `api_rate_limits`, `food_logs`, `saved_foods`, `exercises`, `workout_templates`, `workout_template_exercises`, `workout_sessions`, `workout_sets`, `body_metrics`)
    - Row-Level Security (RLS) policies on every table
    - The `on_auth_user_created` trigger (`public.handle_new_user()`)
-   - Atomic quota RPC functions `increment_ai_scan_if_under_limit` and `decrement_ai_scan` restricted to `service_role`
+   - Service-role RPCs `increment_ai_scan_if_under_limit`, `decrement_ai_scan`, `consume_api_rate_limit`, and `delete_user_account_data`
+   - User-scoped workout & baseline RPCs (`save_workout_session_atomic`, `sync_workout_pr_flags`, and `get_exercise_baselines`)
    - Initial seeded strength and cardio exercises (`image_url: null`)
 4. Under **Authentication > Providers**, enable **Email** (with **Confirm email** enabled) and optionally **Google OAuth** (set callback URL to `https://<your-domain>/auth/callback`).
 

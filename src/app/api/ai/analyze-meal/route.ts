@@ -1,9 +1,17 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { getLocalDateString, getSafeTimeZone } from "@/lib/dates";
 import { AnalyzeMealRequestSchema } from "@/lib/schemas";
 import { analyzeMealPhotoWithAI, AIProviderError } from "@/lib/ai/provider";
-import { resolveAuthorizedAiUser } from "@/lib/ai/auth";
 import {
+  readBoundedJsonBody,
+  resolveAuthorizedAiUser,
+  verifySameOriginRequest,
+} from "@/lib/ai/auth";
+import {
+  consumeApiRateLimit,
+  RateLimitStorageError,
+} from "@/lib/ai/rate-limit";
+import {
+  resolveQuotaScanDate,
   reserveAiScanQuota,
   refundAiScanQuota,
   QuotaStorageError,
@@ -20,55 +28,54 @@ function estimateBase64Bytes(dataUrl: string): number {
 }
 
 export async function POST(request: NextRequest) {
+  const originError = verifySameOriginRequest(request);
+  if (originError) {
+    return originError;
+  }
+
   const auth = await resolveAuthorizedAiUser(request);
   if (!auth.ok) {
     return auth.response;
   }
 
-  const contentLengthHeader = request.headers.get("content-length");
-  if (contentLengthHeader) {
-    const declaredLength = Number(contentLengthHeader);
-    if (Number.isFinite(declaredLength) && declaredLength > MAX_REQUEST_BYTES) {
-      return NextResponse.json(
-        {
-          error: {
-            code: "PAYLOAD_TOO_LARGE",
-            message:
-              "Meal photo exceeds the 2 MB maximum size limit. Please choose a smaller photo.",
-          },
-        },
-        { status: 413 }
-      );
-    }
-  }
-
-  let body: unknown;
+  let withinBurstLimit: boolean;
   try {
-    const rawText = await request.text();
-    if (Buffer.byteLength(rawText, "utf8") > MAX_REQUEST_BYTES) {
+    withinBurstLimit = await consumeApiRateLimit({
+      userId: auth.userId,
+      bucket: "analyze-meal",
+      windowSeconds: 60,
+      maxRequests: 12,
+    });
+  } catch (err) {
+    if (err instanceof RateLimitStorageError) {
       return NextResponse.json(
-        {
-          error: {
-            code: "PAYLOAD_TOO_LARGE",
-            message:
-              "Meal photo exceeds the 2 MB maximum size limit. Please choose a smaller photo.",
-          },
-        },
-        { status: 413 }
+        { error: { code: err.code, message: err.message } },
+        { status: err.statusCode }
       );
     }
-    body = JSON.parse(rawText);
-  } catch {
+    throw err;
+  }
+  if (!withinBurstLimit) {
     return NextResponse.json(
       {
         error: {
-          code: "INVALID_BODY",
-          message: "Request body must be valid JSON.",
+          code: "RATE_LIMIT_EXCEEDED",
+          message: "Too many meal scan requests. Please wait a minute and try again.",
         },
       },
-      { status: 400 }
+      { status: 429 }
     );
   }
+
+  const parsedBody = await readBoundedJsonBody(
+    request,
+    MAX_REQUEST_BYTES,
+    "Meal photo exceeds the 2 MB maximum size limit. Please choose a smaller photo."
+  );
+  if (!parsedBody.ok) {
+    return parsedBody.response;
+  }
+  const body = parsedBody.body;
 
   const parsed = AnalyzeMealRequestSchema.safeParse(body);
   if (!parsed.success) {
@@ -98,8 +105,7 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const timezone = getSafeTimeZone(parsed.data.timezone ?? auth.timezone);
-  const scanDate = getLocalDateString(new Date(), timezone);
+  const { scanDate, resetZoneLabel } = resolveQuotaScanDate(auth.timezone);
 
   // Step 1: Reserve 1 daily scan atomically before calling the external Vision API
   let reservation: QuotaReservationResult;
@@ -126,7 +132,7 @@ export async function POST(request: NextRequest) {
           code: reservation.reason,
           message: isGlobal
             ? "The global daily AI scan limit has been reached. Please log your meal manually today."
-            : `Daily AI scan limit reached (${reservation.limit}/${reservation.limit} used for ${scanDate}). Resets at midnight in ${timezone}.`,
+            : `Daily AI scan limit reached (${reservation.limit}/${reservation.limit} used for ${scanDate} ${resetZoneLabel}). Resets at midnight ${resetZoneLabel}.`,
         },
         quota: reservation,
       },
@@ -138,7 +144,7 @@ export async function POST(request: NextRequest) {
   try {
     const estimate = await analyzeMealPhotoWithAI(
       { base64DataUrl: parsed.data.imageBase64 },
-      { timeoutMs: 15000 }
+      { timeoutMs: 25000 }
     );
 
     return NextResponse.json({
@@ -151,23 +157,31 @@ export async function POST(request: NextRequest) {
       },
     });
   } catch (err) {
-    let refundedUsed = Math.max(0, reservation.used - 1);
+    let refundedUsed = reservation.used;
+    let refundSucceeded = false;
     try {
       refundedUsed = await refundAiScanQuota({
         userId: auth.userId,
         scanDate,
       });
-    } catch {
-      // Preserve upstream AI error response even if refund write fails
+      refundSucceeded = true;
+    } catch (refundErr) {
+      console.error(
+        "[ai/analyze-meal] Failed to refund quota after AI error:",
+        refundErr
+      );
     }
     const remaining = Math.max(0, reservation.limit - refundedUsed);
 
     if (err instanceof AIProviderError) {
+      const clientMessage = refundSucceeded
+        ? err.message
+        : "Failed to analyze meal photo. Automatic quota refund did not complete; check your remaining daily scans.";
       return NextResponse.json(
         {
           error: {
             code: err.code,
-            message: err.message,
+            message: clientMessage,
           },
           quota: {
             limit: reservation.limit,
@@ -184,8 +198,9 @@ export async function POST(request: NextRequest) {
       {
         error: {
           code: "UPSTREAM_ERROR",
-          message:
-            "Failed to analyze meal photo. Your daily scan quota was refunded.",
+          message: refundSucceeded
+            ? "Failed to analyze meal photo. Your daily scan quota was refunded."
+            : "Failed to analyze meal photo. Automatic quota refund did not complete; check your remaining daily scans.",
         },
         quota: {
           limit: reservation.limit,

@@ -49,7 +49,7 @@ export default function SignupPage() {
           email: trimmedEmail,
           onboarding_completed: false,
         });
-        router.push(`/verify-email?email=${encodeURIComponent(trimmedEmail)}`);
+        router.push("/verify-email");
         return;
       }
 
@@ -67,7 +67,7 @@ export default function SignupPage() {
         return;
       }
 
-      router.push(`/verify-email?email=${encodeURIComponent(trimmedEmail)}`);
+      router.push("/verify-email");
     } finally {
       setIsSubmitting(false);
     }

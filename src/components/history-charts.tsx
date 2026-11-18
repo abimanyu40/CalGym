@@ -14,20 +14,20 @@ import {
   ReferenceLine,
 } from "recharts";
 
-export interface CalorieChartDatum {
+interface CalorieChartDatum {
   date: string;
   shortDate: string;
   calories_kcal: number;
   target_kcal: number;
 }
 
-export interface WeightChartDatum {
+interface WeightChartDatum {
   date: string;
   shortDate: string;
   weight_display: number;
 }
 
-export interface StrengthChartDatum {
+interface StrengthChartDatum {
   date: string;
   shortDate: string;
   max_weight: number;
