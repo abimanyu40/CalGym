@@ -33,13 +33,21 @@ export function isServiceRoleConfigured(): boolean {
   );
 }
 
+export function normalizeSiteOrigin(rawUrl: string | undefined): string {
+  const trimmed = rawUrl?.trim().replace(/\/+$/, "") ?? "";
+  if (!trimmed) return "";
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  return `https://${trimmed}`;
+}
+
 export function getAuthCallbackUrl(nextPath = "/onboarding"): string {
-  const configuredSiteUrl = process.env.NEXT_PUBLIC_SITE_URL?.trim().replace(
-    /\/+$/,
-    ""
+  const configuredSiteUrl = normalizeSiteOrigin(process.env.NEXT_PUBLIC_SITE_URL);
+  const vercelProdUrl = normalizeSiteOrigin(
+    process.env.NEXT_PUBLIC_VERCEL_PROJECT_PRODUCTION_URL
   );
   const origin =
     configuredSiteUrl ||
+    vercelProdUrl ||
     (typeof window !== "undefined" ? window.location.origin : "");
   return `${origin}/auth/callback?next=${encodeURIComponent(nextPath)}`;
 }

@@ -16,7 +16,7 @@ export default function AuthLayout({
             href="/login"
             className="text-lg font-extrabold tracking-tight text-[var(--text-primary)] inline-flex items-center gap-2 min-h-[44px]"
           >
-            <span className="inline-flex h-7 w-7 items-center justify-center rounded bg-[var(--accent-primary)] text-xs font-black text-white">
+            <span className="inline-flex h-7 w-7 items-center justify-center rounded-xl bg-[var(--accent-primary)] text-xs font-black text-white">
               CG
             </span>
             <span>CalGym</span>

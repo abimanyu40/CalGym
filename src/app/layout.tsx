@@ -29,6 +29,7 @@ export const metadata: Metadata = {
 // R-39: Never block zoom with user-scalable=no or maximum-scale=1
 export const viewport: Viewport = {
   themeColor: "#C2410C",
+  colorScheme: "light dark",
   width: "device-width",
   initialScale: 1,
 };

@@ -22,6 +22,12 @@ describe("formatClock", () => {
     expect(formatClock(3665)).toBe("1:01:05");
     expect(formatClock(7322)).toBe("2:02:02");
   });
+
+  it("clamps invalid, negative, or non-finite seconds safely to 00:00", () => {
+    expect(formatClock(-5)).toBe("00:00");
+    expect(formatClock(Number.NaN)).toBe("00:00");
+    expect(formatClock(Number.POSITIVE_INFINITY)).toBe("00:00");
+  });
 });
 
 describe("workout notification builders", () => {

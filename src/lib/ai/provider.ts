@@ -347,9 +347,6 @@ export async function estimateFoodNutritionByText(
     return estimateFoodFromLocalDictionary(foodName);
   }
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-
   try {
     const response = await fetchFn(`${baseUrl}/chat/completions`, {
       method: "POST",
@@ -373,7 +370,7 @@ export async function estimateFoodNutritionByText(
           },
         ],
       }),
-      signal: controller.signal,
+      signal: AbortSignal.timeout(timeoutMs),
     });
 
     if (!response.ok) {
@@ -420,8 +417,6 @@ export async function estimateFoodNutritionByText(
     }
   } catch {
     // Fallback to local dictionary if AI endpoint times out or fails
-  } finally {
-    clearTimeout(timer);
   }
 
   return estimateFoodFromLocalDictionary(foodName);

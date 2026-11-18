@@ -177,7 +177,7 @@ export default function TodayDashboardPage() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[var(--border-default)] pb-3 sm:pb-4">
         <div>
           <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-[var(--text-primary)]">
-            Today&apos;s Training & Macro Ledger
+            Today
           </h1>
           <p className="text-xs sm:text-sm text-[var(--text-secondary)]">
             {formatReadableLocalDate(todayDateStr)}
@@ -192,16 +192,16 @@ export default function TodayDashboardPage() {
         <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
           <Link
             href="/calories"
-            className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-md bg-[var(--accent-primary)] px-3 py-2 text-xs font-bold text-white shadow-[var(--shadow-card)] hover:bg-[var(--accent-hover)] hover:shadow-[var(--shadow-card-hover)] active:scale-[0.97] transition-[color,background-color,box-shadow,transform] duration-150"
+            className="ui-btn ui-btn-primary min-h-[44px] inline-flex items-center justify-center gap-2 rounded-full bg-[var(--accent-primary)] px-4 py-2 text-xs font-bold text-white hover:bg-[var(--accent-hover)] whitespace-nowrap"
           >
             <Camera className="h-4 w-4 shrink-0" aria-hidden="true" />
             <span className="sm:hidden">Snap Photo</span>
-            <span className="hidden sm:inline">Snap Meal Photo (AI)</span>
+            <span className="hidden sm:inline">Snap Meal Photo</span>
           </Link>
 
           <Link
             href="/calories"
-            className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-md border border-[var(--border-strong)] bg-[var(--bg-muted)] px-3 py-2 text-xs font-bold text-[var(--text-primary)] hover:bg-[var(--border-default)] active:scale-[0.97] transition-[color,background-color,transform] duration-150"
+            className="ui-btn min-h-[44px] inline-flex items-center justify-center gap-2 rounded-full border border-[var(--border-strong)] bg-[var(--bg-muted)] px-4 py-2 text-xs font-bold text-[var(--text-primary)] hover:bg-[var(--border-default)] whitespace-nowrap"
           >
             <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
             <span>Log Food</span>
@@ -209,7 +209,7 @@ export default function TodayDashboardPage() {
 
           <Link
             href="/gym"
-            className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-md border border-[var(--border-strong)] bg-[var(--bg-muted)] px-3 py-2 text-xs font-bold text-[var(--text-primary)] hover:bg-[var(--border-default)] active:scale-[0.97] transition-[color,background-color,transform] duration-150"
+            className="ui-btn min-h-[44px] inline-flex items-center justify-center gap-2 rounded-full border border-[var(--border-strong)] bg-[var(--bg-muted)] px-4 py-2 text-xs font-bold text-[var(--text-primary)] hover:bg-[var(--border-default)] whitespace-nowrap"
           >
             <Dumbbell className="h-4 w-4 shrink-0" aria-hidden="true" />
             <span>Start Workout</span>
@@ -226,7 +226,7 @@ export default function TodayDashboardPage() {
       {savedNotice && (
         <div
           role="status"
-          className="animate-banner-in rounded-md border border-[var(--status-success)] bg-[var(--status-success-bg)] p-3 text-xs font-medium text-[var(--status-success)] flex items-center justify-between gap-2"
+          className="rounded-2xl border border-[var(--status-success)] bg-[var(--status-success-bg)] p-3 text-xs font-medium text-[var(--status-success)] flex items-center justify-between gap-2"
         >
           <span className="inline-flex items-center gap-2">
             <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -235,7 +235,7 @@ export default function TodayDashboardPage() {
           <button
             type="button"
             onClick={() => setSavedNotice(null)}
-            className="underline font-semibold px-2 py-1"
+            className="ui-btn rounded-full px-3 py-1 text-xs font-semibold hover:bg-[var(--bg-surface)]/40 shrink-0"
           >
             Dismiss
           </button>
@@ -247,7 +247,7 @@ export default function TodayDashboardPage() {
         <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2.5 sm:gap-4">
           <div>
             <p className="text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)]">
-              Remaining Fixed Daily Food Budget
+              Remaining Daily Food Budget
             </p>
             <div className="mt-1 flex items-baseline gap-2.5 tabular-nums">
               <span className="text-4xl font-black text-[var(--text-primary)]">
@@ -262,9 +262,6 @@ export default function TodayDashboardPage() {
               <strong className="tabular-nums text-[var(--text-primary)]">
                 {consumedKcal} kcal
               </strong>
-              <span className="hidden sm:inline">
-                . Workouts never add calories back to this food target.
-              </span>
             </p>
           </div>
 
@@ -289,9 +286,9 @@ export default function TodayDashboardPage() {
         </div>
 
         {/* Calorie bar */}
-        <div className="h-3 w-full rounded bg-[var(--bg-muted)] overflow-hidden border border-[var(--border-default)]">
+        <div className="h-3 w-full rounded-full bg-[var(--bg-muted)] overflow-hidden border border-[var(--border-default)]">
           <div
-            className="progress-fill h-full bg-[var(--accent-primary)]"
+            className="progress-fill h-full rounded-full bg-[var(--accent-primary)]"
             style={{
               width: `${Math.min(
                 100,
@@ -301,8 +298,8 @@ export default function TodayDashboardPage() {
           />
         </div>
 
-        {/* 3 Macro Progress Bars */}
-        <div className="grid grid-cols-3 gap-2 sm:gap-3 pt-1">
+        {/* 3 Macro Progress Ledger Row */}
+        <div className="grid grid-cols-3 divide-x divide-[var(--border-default)] border-t border-[var(--border-default)] pt-3">
           {[
             {
               label: "Protein",
@@ -330,7 +327,7 @@ export default function TodayDashboardPage() {
             return (
               <div
                 key={macro.label}
-                className="rounded-md border border-[var(--border-default)] bg-[var(--bg-muted)] p-2 sm:p-3 space-y-1.5 sm:space-y-2 tabular-nums"
+                className="px-2 sm:px-3 first:pl-0 last:pr-0 space-y-1.5 tabular-nums"
               >
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between text-[11px] sm:text-xs gap-0.5">
                   <span className="font-bold text-[var(--text-primary)]">
@@ -344,10 +341,10 @@ export default function TodayDashboardPage() {
                     / {macro.target}g
                   </span>
                 </div>
-                <div className="h-2 w-full rounded bg-[var(--bg-surface)] overflow-hidden border border-[var(--border-default)]">
+                <div className="h-2 w-full rounded-full bg-[var(--bg-muted)] overflow-hidden border border-[var(--border-default)]">
                   <div
-                    className="progress-fill h-full bg-[var(--accent-primary)]"
-                    style={{ width: `${pct}%`, animationDelay: "120ms" }}
+                    className="progress-fill h-full rounded-full bg-[var(--accent-primary)]"
+                    style={{ width: `${pct}%` }}
                   />
                 </div>
               </div>
@@ -361,25 +358,25 @@ export default function TodayDashboardPage() {
         {/* Left 7 cols: Today's Gym & Cardio Summary */}
         <Card className="lg:col-span-7 space-y-4 flex flex-col justify-between">
           <div className="space-y-4">
-            <div className="flex items-center justify-between border-b border-[var(--border-default)] pb-3">
+            <div className="flex items-center justify-between gap-2 border-b border-[var(--border-default)] pb-3">
               <div>
                 <h2 className="text-base font-bold text-[var(--text-primary)]">
-                  Today&apos;s Gym & Cardio Output
+                  Today&apos;s Gym &amp; Cardio Output
                 </h2>
                 <p className="hidden sm:block text-xs text-[var(--text-secondary)]">
-                  Filtered by your local day boundaries in {profile.timezone}
+                  Local day totals in {profile.timezone}
                 </p>
               </div>
               <Link
                 href="/gym"
-                className="text-xs font-bold text-[var(--accent-primary)] underline py-2 px-2"
+                className="ui-btn min-h-[40px] inline-flex items-center rounded-full border border-[var(--border-default)] bg-[var(--bg-muted)] px-3.5 py-1.5 text-xs font-bold text-[var(--text-primary)] hover:border-[var(--border-strong)] whitespace-nowrap shrink-0"
               >
-                Open Gym Logger
+                Open Gym
               </Link>
             </div>
 
             {workoutSummary.sessionCount === 0 ? (
-              <div className="rounded-md border border-dashed border-[var(--border-strong)] p-5 text-center space-y-2">
+              <div className="rounded-2xl border border-dashed border-[var(--border-strong)] p-5 text-center space-y-2">
                 <Dumbbell
                   className="h-6 w-6 mx-auto text-[var(--text-secondary)]"
                   aria-hidden="true"
@@ -393,7 +390,7 @@ export default function TodayDashboardPage() {
                 <div className="pt-1">
                   <Link
                     href="/gym"
-                    className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-md bg-[var(--accent-primary)] px-4 py-2 text-xs font-bold text-white hover:bg-[var(--accent-hover)]"
+                    className="ui-btn ui-btn-primary min-h-[44px] inline-flex items-center justify-center gap-2 rounded-full bg-[var(--accent-primary)] px-4 py-2 text-xs font-bold text-white hover:bg-[var(--accent-hover)]"
                   >
                     <Dumbbell className="h-4 w-4" aria-hidden="true" />
                     <span>Log Today&apos;s Workout</span>
@@ -402,8 +399,8 @@ export default function TodayDashboardPage() {
               </div>
             ) : (
               <div className="space-y-4">
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 tabular-nums">
-                  <div className="rounded-md border border-[var(--border-default)] bg-[var(--bg-muted)] p-3">
+                <div className="grid grid-cols-2 sm:grid-cols-4 overflow-hidden rounded-2xl border border-[var(--border-default)] bg-[var(--bg-muted)] tabular-nums">
+                  <div className="p-3 border-b sm:border-b-0 border-r border-[var(--border-default)]">
                     <div className="text-[11px] font-semibold text-[var(--text-secondary)]">
                       Completed Sets
                     </div>
@@ -412,7 +409,7 @@ export default function TodayDashboardPage() {
                     </div>
                   </div>
 
-                  <div className="rounded-md border border-[var(--border-default)] bg-[var(--bg-muted)] p-3">
+                  <div className="p-3 border-b sm:border-b-0 sm:border-r border-[var(--border-default)]">
                     <div className="text-[11px] font-semibold text-[var(--text-secondary)]">
                       Strength Volume
                     </div>
@@ -427,7 +424,7 @@ export default function TodayDashboardPage() {
                     </div>
                   </div>
 
-                  <div className="rounded-md border border-[var(--border-default)] bg-[var(--bg-muted)] p-3">
+                  <div className="p-3 border-r border-[var(--border-default)]">
                     <div className="text-[11px] font-semibold text-[var(--text-secondary)]">
                       Cardio Duration
                     </div>
@@ -437,7 +434,7 @@ export default function TodayDashboardPage() {
                     </div>
                   </div>
 
-                  <div className="rounded-md border border-[var(--border-default)] bg-[var(--bg-muted)] p-3">
+                  <div className="p-3">
                     <div className="text-[11px] font-semibold text-[var(--text-secondary)]">
                       Cardio Distance
                     </div>
@@ -487,7 +484,7 @@ export default function TodayDashboardPage() {
         {/* Right 5 cols: Today's Nutrition Entries */}
         <Card className="lg:col-span-5 space-y-4 flex flex-col justify-between">
           <div className="space-y-3">
-            <div className="flex items-center justify-between border-b border-[var(--border-default)] pb-3">
+            <div className="flex items-center justify-between gap-2 border-b border-[var(--border-default)] pb-3">
               <div>
                 <h2 className="text-base font-bold text-[var(--text-primary)]">
                   Today&apos;s Logged Meals
@@ -498,14 +495,14 @@ export default function TodayDashboardPage() {
               </div>
               <Link
                 href="/calories"
-                className="text-xs font-bold text-[var(--accent-primary)] underline py-2 px-2"
+                className="ui-btn min-h-[40px] inline-flex items-center rounded-full border border-[var(--border-default)] bg-[var(--bg-muted)] px-3.5 py-1.5 text-xs font-bold text-[var(--text-primary)] hover:border-[var(--border-strong)] whitespace-nowrap shrink-0"
               >
                 Manage Meals
               </Link>
             </div>
 
             {todayFoods.length === 0 ? (
-              <div className="rounded-md border border-dashed border-[var(--border-strong)] p-5 text-center space-y-2">
+              <div className="rounded-2xl border border-dashed border-[var(--border-strong)] p-5 text-center space-y-2">
                 <Utensils
                   className="h-6 w-6 mx-auto text-[var(--text-secondary)]"
                   aria-hidden="true"
@@ -519,7 +516,7 @@ export default function TodayDashboardPage() {
                 <div className="pt-1">
                   <Link
                     href="/calories"
-                    className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-md bg-[var(--accent-primary)] px-4 py-2 text-xs font-bold text-white hover:bg-[var(--accent-hover)]"
+                    className="ui-btn ui-btn-primary min-h-[44px] inline-flex items-center justify-center gap-2 rounded-full bg-[var(--accent-primary)] px-4 py-2 text-xs font-bold text-white hover:bg-[var(--accent-hover)]"
                   >
                     <Plus className="h-4 w-4" aria-hidden="true" />
                     <span>Log Today&apos;s First Meal</span>

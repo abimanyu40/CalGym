@@ -127,7 +127,7 @@ export default function VerifyEmailPage() {
   return (
     <Card className="space-y-5">
       <div className="flex items-center gap-3">
-        <div className="h-10 w-10 rounded-md bg-[var(--accent-subtle)] text-[var(--accent-subtle-text)] flex items-center justify-center shrink-0">
+        <div className="h-10 w-10 rounded-xl bg-[var(--accent-subtle)] text-[var(--accent-subtle-text)] flex items-center justify-center shrink-0">
           <MailCheck className="h-5 w-5" aria-hidden="true" />
         </div>
         <div>
@@ -135,7 +135,7 @@ export default function VerifyEmailPage() {
             Confirm your email address
           </h1>
           <p className="text-xs text-[var(--text-secondary)]">
-            Mandatory verification gate (user.email_confirmed_at)
+            Check your inbox to finish setting up your account
           </p>
         </div>
       </div>
@@ -162,7 +162,7 @@ export default function VerifyEmailPage() {
       {statusMessage && (
         <div
           role="status"
-          className="rounded-md border border-[var(--status-success)] bg-[var(--status-success-bg)] p-3 text-xs font-medium text-[var(--status-success)] flex items-start gap-2"
+          className="rounded-2xl border border-[var(--status-success)] bg-[var(--status-success-bg)] p-3 text-xs font-medium text-[var(--status-success)] flex items-start gap-2"
         >
           <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
           <span>{statusMessage}</span>
@@ -172,7 +172,7 @@ export default function VerifyEmailPage() {
       {errorMessage && (
         <div
           role="alert"
-          className="rounded-md border border-[var(--status-danger)] bg-[var(--status-danger-bg)] p-3 text-xs font-medium text-[var(--status-danger)] flex items-start gap-2"
+          className="rounded-2xl border border-[var(--status-danger)] bg-[var(--status-danger-bg)] p-3 text-xs font-medium text-[var(--status-danger)] flex items-start gap-2"
         >
           <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
           <span>{errorMessage}</span>
@@ -210,7 +210,7 @@ export default function VerifyEmailPage() {
       <div className="pt-2 border-t border-[var(--border-default)] text-center">
         <Link
           href="/login"
-          className="text-xs font-semibold text-[var(--accent-primary)] underline py-2 px-2 inline-block"
+          className="text-xs font-semibold text-[var(--accent-text)] underline py-2 px-2 inline-block"
         >
           Return to Sign In
         </Link>

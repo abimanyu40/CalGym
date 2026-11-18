@@ -140,7 +140,7 @@ export function AiReviewModal({
           {aiItems.map((field, index) => (
             <div
               key={field.id}
-              className="rounded-md border border-[var(--border-strong)] bg-[var(--bg-muted)] p-3 space-y-3"
+              className="rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-muted)] p-3.5 space-y-3"
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-mono font-bold uppercase text-[var(--text-secondary)]">
@@ -149,14 +149,11 @@ export function AiReviewModal({
                 {aiItems.length > 1 && (
                   <Button
                     type="button"
-                    variant="ghost"
+                    variant="danger-ghost"
                     size="sm"
                     onClick={() => removeAiItem(index)}
                   >
-                    <Trash2
-                      className="h-3.5 w-3.5 text-[var(--status-danger)]"
-                      aria-hidden="true"
-                    />
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>Remove</span>
                   </Button>
                 )}

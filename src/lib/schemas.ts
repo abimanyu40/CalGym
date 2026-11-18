@@ -120,15 +120,6 @@ export const AnalyzeMealRequestSchema = z.object({
   timezone: z.string().optional(),
 });
 
-export const CustomExerciseInputSchema = z.object({
-  name: z.string().trim().min(2, "Exercise name is required").max(100),
-  muscle_group: MuscleGroupSchema,
-  equipment: z.string().trim().min(2, "Equipment is required").max(60),
-  tracking_type: TrackingTypeSchema,
-});
-
-export type CustomExerciseInput = z.infer<typeof CustomExerciseInputSchema>;
-
 export const WorkoutSetInputSchema = z
   .object({
     tracking_type: TrackingTypeSchema,

@@ -12,6 +12,7 @@ vi.mock("@supabase/ssr", () => ({
 }));
 
 import { middleware } from "@/middleware";
+import { getAuthCallbackUrl, normalizeSiteOrigin } from "@/lib/supabase/config";
 
 describe("middleware auth & callback routing", () => {
   const originalUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -91,5 +92,38 @@ describe("middleware auth & callback routing", () => {
 
     expect(res.status).toBe(307);
     expect(res.headers.get("location")).toBe("http://localhost:3000/verify-email");
+  });
+
+  it("normalizes site origins and builds production auth callback URLs", () => {
+    expect(normalizeSiteOrigin("cal-gym.vercel.app/")).toBe(
+      "https://cal-gym.vercel.app"
+    );
+    expect(normalizeSiteOrigin("https://cal-gym.vercel.app///")).toBe(
+      "https://cal-gym.vercel.app"
+    );
+    expect(normalizeSiteOrigin("")).toBe("");
+
+    const prevSiteUrl = process.env.NEXT_PUBLIC_SITE_URL;
+    const prevVercelProd = process.env.NEXT_PUBLIC_VERCEL_PROJECT_PRODUCTION_URL;
+    try {
+      process.env.NEXT_PUBLIC_SITE_URL = "https://cal-gym.vercel.app/";
+      expect(getAuthCallbackUrl("/onboarding")).toBe(
+        "https://cal-gym.vercel.app/auth/callback?next=%2Fonboarding"
+      );
+
+      delete process.env.NEXT_PUBLIC_SITE_URL;
+      process.env.NEXT_PUBLIC_VERCEL_PROJECT_PRODUCTION_URL = "cal-gym.vercel.app";
+      expect(getAuthCallbackUrl("/")).toBe(
+        "https://cal-gym.vercel.app/auth/callback?next=%2F"
+      );
+    } finally {
+      if (prevSiteUrl === undefined) delete process.env.NEXT_PUBLIC_SITE_URL;
+      else process.env.NEXT_PUBLIC_SITE_URL = prevSiteUrl;
+      if (prevVercelProd === undefined) {
+        delete process.env.NEXT_PUBLIC_VERCEL_PROJECT_PRODUCTION_URL;
+      } else {
+        process.env.NEXT_PUBLIC_VERCEL_PROJECT_PRODUCTION_URL = prevVercelProd;
+      }
+    }
   });
 });

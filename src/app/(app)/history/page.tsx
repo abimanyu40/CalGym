@@ -21,7 +21,10 @@ import {
   formatWeightValue,
   getPairedDistanceUnit,
 } from "@/lib/units";
-import { calculateEpley1RM } from "@/lib/fitness";
+import {
+  calculateEpley1RM,
+  calculateSessionStrengthVolumeKg,
+} from "@/lib/fitness";
 
 // Lazy-load Recharts on /history with ssr: false to keep initial mobile bundle small
 const LazyHistoryCharts = dynamic(
@@ -33,7 +36,7 @@ const LazyHistoryCharts = dynamic(
       <div
         role="status"
         aria-busy="true"
-        className="rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] p-6 text-xs font-medium text-[var(--text-secondary)]"
+        className="rounded-3xl border border-[var(--border-default)] bg-[var(--bg-surface)] p-6 text-xs font-medium text-[var(--text-secondary)]"
       >
         Loading interactive progression charts...
       </div>
@@ -54,6 +57,7 @@ export default function HistoryPage() {
   const weightUnit = profile.weight_unit;
   const distUnit = getPairedDistanceUnit(weightUnit);
 
+  const [historyTab, setHistoryTab] = useState<"calories" | "gym">("calories");
   const [rangeDays, setRangeDays] = useState<7 | 30>(7);
   const strengthExercises = useMemo(
     () => exercises.filter((e) => e.tracking_type === "strength"),
@@ -132,7 +136,7 @@ export default function HistoryPage() {
   }, [bodyMetrics, dateWindow, weightUnit]);
 
   const strengthChartData = useMemo(() => {
-    const sessionsChronological = [...workoutSessions].sort((a, b) =>
+    const sessionsChronological = workoutSessions.toSorted((a, b) =>
       a.started_at.localeCompare(b.started_at)
     );
 
@@ -224,16 +228,17 @@ export default function HistoryPage() {
     return records.sort((a, b) => b.startedAt.localeCompare(a.startedAt));
   }, [workoutSessions, exerciseMap, profile.timezone]);
 
-  // Unified Daily Timeline grouped by user's local date
-  const timelineDays = useMemo(() => {
+  const calorieDays = useMemo(() => {
     const datesSet = new Set<string>([
       ...foodsByDate.keys(),
       ...weightByDate.keys(),
-      ...sessionsByDate.keys(),
     ]);
-
     return Array.from(datesSet).sort((a, b) => b.localeCompare(a));
-  }, [foodsByDate, weightByDate, sessionsByDate]);
+  }, [foodsByDate, weightByDate]);
+
+  const gymDays = useMemo(() => {
+    return Array.from(sessionsByDate.keys()).sort((a, b) => b.localeCompare(a));
+  }, [sessionsByDate]);
 
   const selectedExerciseName =
     exerciseMap.get(selectedExerciseId)?.name ?? "Barbell Bench Press";
@@ -243,218 +248,198 @@ export default function HistoryPage() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 border-b border-[var(--border-default)] pb-3 sm:pb-4">
         <div>
           <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-[var(--text-primary)]">
-            Progress & Unified Timeline
+            {historyTab === "calories"
+              ? "Calorie Counter History"
+              : "Gym & Strength History"}
           </h1>
           <p className="hidden sm:block text-xs sm:text-sm text-[var(--text-secondary)]">
-            Calorie adherence, body weight trend ({weightUnit}), and strength-only PR progression.
+            {historyTab === "calories"
+              ? `Daily calorie adherence, macro totals, and body weight trend (${weightUnit}).`
+              : `Strength 1RM progression, personal records, and logged workout sessions (${weightUnit}/${distUnit}).`}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div
-            role="group"
-            aria-label="Chart date range"
-            className="inline-flex rounded-md border border-[var(--border-strong)] bg-[var(--bg-muted)] p-1 gap-1"
-          >
-            <button
-              type="button"
-              onClick={() => setRangeDays(7)}
-              aria-pressed={rangeDays === 7}
-              className={`min-h-[40px] rounded px-3 py-1 text-xs font-bold transition-[color,background-color,transform] duration-150 active:scale-[0.97] ${
-                rangeDays === 7
-                  ? "bg-[var(--accent-primary)] text-white"
-                  : "text-[var(--text-primary)] hover:bg-[var(--bg-surface)]"
-              }`}
+          <div className="rounded-full border border-[var(--border-strong)] bg-[var(--bg-muted)] p-1">
+            <div
+              role="tablist"
+              aria-label="History sections"
+              className="relative grid grid-cols-2"
             >
-              Last 7 Days
-            </button>
-            <button
-              type="button"
-              onClick={() => setRangeDays(30)}
-              aria-pressed={rangeDays === 30}
-              className={`min-h-[40px] rounded px-3 py-1 text-xs font-bold transition-[color,background-color,transform] duration-150 active:scale-[0.97] ${
-                rangeDays === 30
-                  ? "bg-[var(--accent-primary)] text-white"
-                  : "text-[var(--text-primary)] hover:bg-[var(--bg-surface)]"
-              }`}
+              <span
+                aria-hidden="true"
+                style={
+                  {
+                    "--tab-index": historyTab === "calories" ? 0 : 1,
+                  } as React.CSSProperties
+                }
+                className="segmented-pill-2 pointer-events-none absolute inset-y-0 left-0 w-1/2 rounded-full bg-[var(--accent-primary)]"
+              />
+              <button
+                type="button"
+                role="tab"
+                aria-selected={historyTab === "calories"}
+                onClick={() => setHistoryTab("calories")}
+                className={`relative z-10 min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-full px-3.5 py-1 text-xs font-bold whitespace-nowrap transition-colors duration-200 ${
+                  historyTab === "calories"
+                    ? "text-white"
+                    : "text-[var(--text-primary)] hover:text-[var(--accent-text)]"
+                }`}
+              >
+                <Utensils className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>Calorie Counter</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={historyTab === "gym"}
+                onClick={() => setHistoryTab("gym")}
+                className={`relative z-10 min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-full px-3.5 py-1 text-xs font-bold whitespace-nowrap transition-colors duration-200 ${
+                  historyTab === "gym"
+                    ? "text-white"
+                    : "text-[var(--text-primary)] hover:text-[var(--accent-text)]"
+                }`}
+              >
+                <Dumbbell className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>Gym</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="rounded-full border border-[var(--border-strong)] bg-[var(--bg-muted)] p-1">
+            <div
+              role="group"
+              aria-label="Chart date range"
+              className="relative grid grid-cols-2"
             >
-              Last 30 Days
-            </button>
+              <span
+                aria-hidden="true"
+                style={
+                  {
+                    "--tab-index": rangeDays === 7 ? 0 : 1,
+                  } as React.CSSProperties
+                }
+                className="segmented-pill-2 pointer-events-none absolute inset-y-0 left-0 w-1/2 rounded-full bg-[var(--accent-primary)]"
+              />
+              <button
+                type="button"
+                onClick={() => setRangeDays(7)}
+                aria-pressed={rangeDays === 7}
+                className={`relative z-10 min-h-[40px] rounded-full px-3.5 py-1 text-xs font-bold whitespace-nowrap transition-colors duration-200 ${
+                  rangeDays === 7
+                    ? "text-white"
+                    : "text-[var(--text-primary)] hover:text-[var(--accent-text)]"
+                }`}
+              >
+                Last 7 Days
+              </button>
+              <button
+                type="button"
+                onClick={() => setRangeDays(30)}
+                aria-pressed={rangeDays === 30}
+                className={`relative z-10 min-h-[40px] rounded-full px-3.5 py-1 text-xs font-bold whitespace-nowrap transition-colors duration-200 ${
+                  rangeDays === 30
+                    ? "text-white"
+                    : "text-[var(--text-primary)] hover:text-[var(--accent-text)]"
+                }`}
+              >
+                Last 30 Days
+              </button>
+            </div>
           </div>
         </div>
       </div>
 
-      {/* Exercise filter for Strength Progression Chart */}
-      <Card className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 py-3">
-        <div>
-          <Label htmlFor="history-exercise-select" className="mb-0 text-sm">
-            Strength Progression Exercise
-          </Label>
-          <p className="hidden sm:block text-xs text-[var(--text-secondary)]">
-            Select any strength exercise to inspect Max Weight and Epley 1RM trends.
-          </p>
-        </div>
-        <div className="w-full sm:w-72">
-          <Select
-            id="history-exercise-select"
-            value={selectedExerciseId}
-            onChange={(e) => setSelectedExerciseId(e.target.value)}
-          >
-            {strengthExercises.map((ex) => (
-              <option key={ex.id} value={ex.id}>
-                {ex.name} ({ex.muscle_group})
-              </option>
-            ))}
-          </Select>
-        </div>
-      </Card>
+      {historyTab === "calories" ? (
+        <>
+          <LazyHistoryCharts
+            section="calories"
+            calorieData={calorieChartData}
+            calorieTarget={profile.calorie_target_kcal}
+            weightData={weightChartData}
+            weightUnit={weightUnit}
+            strengthData={strengthChartData}
+            selectedExerciseName={selectedExerciseName}
+          />
 
-      {/* Lazy-loaded Recharts */}
-      <LazyHistoryCharts
-        calorieData={calorieChartData}
-        calorieTarget={profile.calorie_target_kcal}
-        weightData={weightChartData}
-        weightUnit={weightUnit}
-        strengthData={strengthChartData}
-        selectedExerciseName={selectedExerciseName}
-      />
-
-      {/* Strength PR Ledger (V1 rule: PR badges apply only to strength exercises) */}
-      <Card className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-default)] pb-2">
-          <div>
-            <h2 className="text-base font-bold text-[var(--text-primary)]">
-              Strength Personal Records (PRs)
+          <section aria-label="Calorie counter daily timeline" className="space-y-3">
+            <h2 className="text-lg font-bold text-[var(--text-primary)]">
+              Daily Calorie &amp; Weigh-In Log
+              <span className="hidden sm:inline"> ({profile.timezone})</span>
             </h2>
-            <p className="hidden sm:block text-xs text-[var(--text-secondary)]">
-              Awarded when a completed strength set exceeds your historical best Epley 1RM.
-            </p>
-          </div>
-          <StatusTag tone="success">
-            <Award className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{strengthPrRecords.length} PRs Earned</span>
-          </StatusTag>
-        </div>
 
-        {strengthPrRecords.length === 0 ? (
-          <p className="text-xs text-[var(--text-secondary)] py-2">
-            No strength PRs recorded yet. Complete a strength workout in the Gym tab to earn your first PR.
-          </p>
-        ) : (
-          <ul className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            {strengthPrRecords.map((pr) => (
-              <li
-                key={pr.id}
-                className="rounded-md border border-[var(--border-strong)] bg-[var(--bg-muted)] p-3 space-y-1 tabular-nums"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-sm font-bold text-[var(--text-primary)] truncate">
-                    {pr.exerciseName}
-                  </span>
-                  <StatusTag tone="success">PR</StatusTag>
-                </div>
-                <div className="text-xs font-semibold text-[var(--text-primary)]">
-                  {formatDisplayNumber(
-                    formatWeightValue(pr.weightKg, weightUnit)
-                  )}{" "}
-                  {weightUnit} x {pr.reps} reps
-                </div>
-                <div className="text-[11px] font-mono text-[var(--text-secondary)]">
-                  Est. 1RM:{" "}
-                  {formatDisplayNumber(
-                    formatWeightValue(pr.est1RmKg, weightUnit)
-                  )}{" "}
-                  {weightUnit} | {pr.dateStr}
-                </div>
-              </li>
-            ))}
-          </ul>
-        )}
-      </Card>
+            {calorieDays.length === 0 ? (
+              <Card className="border-dashed text-center py-8 space-y-2">
+                <Utensils
+                  className="h-7 w-7 mx-auto text-[var(--text-secondary)]"
+                  aria-hidden="true"
+                />
+                <h3 className="text-sm font-bold text-[var(--text-primary)]">
+                  No calorie or weight logs yet
+                </h3>
+                <p className="text-xs text-[var(--text-secondary)] max-w-md mx-auto">
+                  Logged meals and body weight weigh-ins will appear here grouped by your local date.
+                </p>
+              </Card>
+            ) : (
+              <div className="space-y-3">
+                {calorieDays.map((dateStr) => {
+                  const dayFoods = foodsByDate.get(dateStr) ?? [];
+                  const dayKcal = dayFoods.reduce(
+                    (s, f) => s + f.calories_kcal,
+                    0
+                  );
+                  const dayProtein = dayFoods.reduce((s, f) => s + f.protein_g, 0);
+                  const dayCarbs = dayFoods.reduce((s, f) => s + f.carbs_g, 0);
+                  const dayFat = dayFoods.reduce((s, f) => s + f.fat_g, 0);
+                  const dayWeight = weightByDate.get(dateStr);
 
-      {/* Unified Daily Timeline */}
-      <section aria-label="Unified daily timeline" className="space-y-3">
-        <h2 className="text-lg font-bold text-[var(--text-primary)]">
-          Unified Daily Timeline
-          <span className="hidden sm:inline"> ({profile.timezone})</span>
-        </h2>
+                  return (
+                    <Card key={dateStr} className="space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-default)] pb-2">
+                        <div className="flex items-center gap-2">
+                          <span className="text-sm font-extrabold text-[var(--text-primary)]">
+                            {formatReadableLocalDate(dateStr)}
+                          </span>
+                          <span className="text-xs font-mono text-[var(--text-secondary)]">
+                            ({dateStr})
+                          </span>
+                        </div>
 
-        {timelineDays.length === 0 ? (
-          <Card className="border-dashed text-center py-8 space-y-2">
-            <Calendar
-              className="h-7 w-7 mx-auto text-[var(--text-secondary)]"
-              aria-hidden="true"
-            />
-            <h3 className="text-sm font-bold text-[var(--text-primary)]">
-              Your timeline is empty
-            </h3>
-            <p className="text-xs text-[var(--text-secondary)] max-w-md mx-auto">
-              Meals, body weight weigh-ins, and completed strength or cardio workouts will appear here grouped by your local date.
-            </p>
-          </Card>
-        ) : (
-          <div className="space-y-3">
-            {timelineDays.map((dateStr) => {
-              const dayFoods = foodsByDate.get(dateStr) ?? [];
-              const dayKcal = dayFoods.reduce(
-                (s, f) => s + f.calories_kcal,
-                0
-              );
-              const dayProtein = dayFoods.reduce((s, f) => s + f.protein_g, 0);
-              const daySessions = sessionsByDate.get(dateStr) ?? [];
-              const dayWeight = weightByDate.get(dateStr);
-
-              return (
-                <Card key={dateStr} className="space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-default)] pb-2">
-                    <div className="flex items-center gap-2">
-                      <span className="text-sm font-extrabold text-[var(--text-primary)]">
-                        {formatReadableLocalDate(dateStr)}
-                      </span>
-                      <span className="text-xs font-mono text-[var(--text-secondary)]">
-                        ({dateStr})
-                      </span>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2 tabular-nums">
-                      {dayWeight && (
-                        <StatusTag tone="neutral">
-                          Weight:{" "}
-                          {formatDisplayNumber(
-                            formatWeightValue(dayWeight.weight_kg, weightUnit)
-                          )}{" "}
-                          {weightUnit}
-                        </StatusTag>
-                      )}
-                      <StatusTag
-                        tone={
-                          dayKcal <= profile.calorie_target_kcal
-                            ? "success"
-                            : "warning"
-                        }
-                      >
-                        {dayKcal} / {profile.calorie_target_kcal} kcal (P:{" "}
-                        {dayProtein.toFixed(0)}g)
-                      </StatusTag>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-                    <div className="space-y-1">
-                      <div className="font-bold text-[var(--text-secondary)] inline-flex items-center gap-1.5">
-                        <Utensils className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Nutrition ({dayFoods.length} items)</span>
+                        <div className="flex flex-wrap items-center gap-2 tabular-nums">
+                          {dayWeight && (
+                            <StatusTag tone="neutral">
+                              Weight:{" "}
+                              {formatDisplayNumber(
+                                formatWeightValue(dayWeight.weight_kg, weightUnit)
+                              )}{" "}
+                              {weightUnit}
+                            </StatusTag>
+                          )}
+                          <StatusTag
+                            tone={
+                              dayKcal <= profile.calorie_target_kcal
+                                ? "success"
+                                : "warning"
+                            }
+                          >
+                            {dayKcal} / {profile.calorie_target_kcal} kcal (P:{" "}
+                            {dayProtein.toFixed(0)}g | C: {dayCarbs.toFixed(0)}g | F:{" "}
+                            {dayFat.toFixed(0)}g)
+                          </StatusTag>
+                        </div>
                       </div>
+
                       {dayFoods.length === 0 ? (
-                        <p className="text-[var(--text-secondary)]">
-                          No meals logged on this day.
+                        <p className="text-xs text-[var(--text-secondary)]">
+                          Only body weight logged on this day.
                         </p>
                       ) : (
-                        <ul className="space-y-1 tabular-nums">
+                        <ul className="space-y-1 text-xs tabular-nums">
                           {dayFoods.map((f) => (
                             <li
                               key={f.id}
-                              className="flex items-center justify-between"
+                              className="flex items-center justify-between py-0.5"
                             >
                               <span className="text-[var(--text-primary)] truncate pr-2">
                                 {f.name}
@@ -466,61 +451,208 @@ export default function HistoryPage() {
                           ))}
                         </ul>
                       )}
-                    </div>
+                    </Card>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        </>
+      ) : (
+        <>
+          {/* Exercise filter for Strength Progression Chart */}
+          <Card className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 py-3">
+            <div>
+              <Label htmlFor="history-exercise-select" className="mb-0 text-sm">
+                Strength Progression Exercise
+              </Label>
+              <p className="hidden sm:block text-xs text-[var(--text-secondary)]">
+                Select any strength exercise to inspect Max Weight and Epley 1RM trends.
+              </p>
+            </div>
+            <div className="w-full sm:w-72">
+              <Select
+                id="history-exercise-select"
+                value={selectedExerciseId}
+                onChange={(e) => setSelectedExerciseId(e.target.value)}
+              >
+                {strengthExercises.map((ex) => (
+                  <option key={ex.id} value={ex.id}>
+                    {ex.name} ({ex.muscle_group})
+                  </option>
+                ))}
+              </Select>
+            </div>
+          </Card>
 
-                    <div className="space-y-1">
-                      <div className="font-bold text-[var(--text-secondary)] inline-flex items-center gap-1.5">
-                        <Dumbbell className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Workouts ({daySessions.length} sessions)</span>
+          <LazyHistoryCharts
+            section="gym"
+            calorieData={calorieChartData}
+            calorieTarget={profile.calorie_target_kcal}
+            weightData={weightChartData}
+            weightUnit={weightUnit}
+            strengthData={strengthChartData}
+            selectedExerciseName={selectedExerciseName}
+          />
+
+          {/* Strength PR Ledger (V1 rule: PR badges apply only to strength exercises) */}
+          <Card className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-default)] pb-2">
+              <div>
+                <h2 className="text-base font-bold text-[var(--text-primary)]">
+                  Strength Personal Records (PRs)
+                </h2>
+                <p className="hidden sm:block text-xs text-[var(--text-secondary)]">
+                  Awarded when a completed strength set exceeds your historical best Epley 1RM.
+                </p>
+              </div>
+              <StatusTag tone="success">
+                <Award className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{strengthPrRecords.length} PRs Earned</span>
+              </StatusTag>
+            </div>
+
+            {strengthPrRecords.length === 0 ? (
+              <p className="text-xs text-[var(--text-secondary)] py-2">
+                No strength PRs recorded yet. Complete a strength workout in the Gym tab to earn your first PR.
+              </p>
+            ) : (
+              <ul className="divide-y divide-[var(--border-default)] tabular-nums">
+                {strengthPrRecords.map((pr) => (
+                  <li
+                    key={pr.id}
+                    className="py-2.5 first:pt-0 last:pb-0 flex flex-wrap items-center justify-between gap-2"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <StatusTag tone="success">PR</StatusTag>
+                      <span className="text-sm font-bold text-[var(--text-primary)] truncate">
+                        {pr.exerciseName}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-3 text-xs">
+                      <span className="font-semibold text-[var(--text-primary)]">
+                        {formatDisplayNumber(
+                          formatWeightValue(pr.weightKg, weightUnit)
+                        )}{" "}
+                        {weightUnit} x {pr.reps} reps
+                      </span>
+                      <span className="font-mono text-[var(--text-secondary)]">
+                        Est. 1RM:{" "}
+                        {formatDisplayNumber(
+                          formatWeightValue(pr.est1RmKg, weightUnit)
+                        )}{" "}
+                        {weightUnit} | {pr.dateStr}
+                      </span>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Card>
+
+          <section aria-label="Gym workout history timeline" className="space-y-3">
+            <h2 className="text-lg font-bold text-[var(--text-primary)]">
+              Workout Session History
+              <span className="hidden sm:inline"> ({profile.timezone})</span>
+            </h2>
+
+            {gymDays.length === 0 ? (
+              <Card className="border-dashed text-center py-8 space-y-2">
+                <Calendar
+                  className="h-7 w-7 mx-auto text-[var(--text-secondary)]"
+                  aria-hidden="true"
+                />
+                <h3 className="text-sm font-bold text-[var(--text-primary)]">
+                  No workout history yet
+                </h3>
+                <p className="text-xs text-[var(--text-secondary)] max-w-md mx-auto">
+                  Completed strength and cardio sessions will appear here grouped by your local date.
+                </p>
+              </Card>
+            ) : (
+              <div className="space-y-3">
+                {gymDays.map((dateStr) => {
+                  const daySessions = sessionsByDate.get(dateStr) ?? [];
+                  return (
+                    <Card key={dateStr} className="space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-default)] pb-2">
+                        <div className="flex items-center gap-2">
+                          <span className="text-sm font-extrabold text-[var(--text-primary)]">
+                            {formatReadableLocalDate(dateStr)}
+                          </span>
+                          <span className="text-xs font-mono text-[var(--text-secondary)]">
+                            ({dateStr})
+                          </span>
+                        </div>
+                        <StatusTag tone="accent">
+                          {daySessions.length}{" "}
+                          {daySessions.length === 1 ? "session" : "sessions"}
+                        </StatusTag>
                       </div>
-                      {daySessions.length === 0 ? (
-                        <p className="text-[var(--text-secondary)]">
-                          Rest day (no workout logged).
-                        </p>
-                      ) : (
-                        <ul className="space-y-1 tabular-nums">
-                          {daySessions.map((sess) => {
-                            const cardioSets = sess.sets.filter(
+
+                      <ul className="space-y-2 text-xs tabular-nums">
+                        {daySessions.map((sess) => {
+                          const volumeKg = calculateSessionStrengthVolumeKg(
+                            sess.sets.map((s) => ({
+                              exercise_id: s.exercise_id,
+                              tracking_type:
+                                exerciseMap.get(s.exercise_id)?.tracking_type ??
+                                "strength",
+                              weight_kg: s.weight_kg,
+                              reps: s.reps,
+                              duration_min: s.duration_min,
+                              distance_km: s.distance_km,
+                              completed: s.completed,
+                            }))
+                          );
+                          const cardioDistKm = sess.sets
+                            .filter(
                               (s) =>
-                                exerciseMap.get(s.exercise_id)
-                                  ?.tracking_type === "cardio"
-                            );
-                            const cardioDistKm = cardioSets.reduce(
-                              (acc, s) => acc + (s.distance_km ?? 0),
-                              0
-                            );
-                            return (
-                              <li
-                                key={sess.id}
-                                className="flex items-center justify-between"
-                              >
+                                exerciseMap.get(s.exercise_id)?.tracking_type ===
+                                "cardio"
+                            )
+                            .reduce((acc, s) => acc + (s.distance_km ?? 0), 0);
+                          const prCount = sess.sets.filter((s) => s.is_pr).length;
+                          return (
+                            <li
+                              key={sess.id}
+                              className="flex flex-wrap items-center justify-between gap-2 py-1 border-b border-[var(--border-default)] last:border-none"
+                            >
+                              <div className="flex items-center gap-2">
                                 <span className="font-semibold text-[var(--text-primary)]">
                                   {sess.name}
                                 </span>
-                                <span className="font-mono text-[var(--text-secondary)]">
-                                  {sess.sets.length} sets
-                                  {cardioDistKm > 0
-                                    ? ` | ${formatDisplayNumber(
-                                        formatDistanceValue(
-                                          cardioDistKm,
-                                          distUnit
-                                        )
-                                      )} ${distUnit}`
-                                    : ""}
-                                </span>
-                              </li>
-                            );
-                          })}
-                        </ul>
-                      )}
-                    </div>
-                  </div>
-                </Card>
-              );
-            })}
-          </div>
-        )}
-      </section>
+                                {prCount > 0 && (
+                                  <StatusTag tone="success">
+                                    {prCount} PR
+                                  </StatusTag>
+                                )}
+                              </div>
+                              <span className="font-mono text-[var(--text-secondary)]">
+                                {sess.sets.length} sets
+                                {volumeKg > 0
+                                  ? ` | ${formatDisplayNumber(
+                                      formatWeightValue(volumeKg, weightUnit)
+                                    )} ${weightUnit}`
+                                  : ""}
+                                {cardioDistKm > 0
+                                  ? ` | ${formatDisplayNumber(
+                                      formatDistanceValue(cardioDistKm, distUnit)
+                                    )} ${distUnit}`
+                                  : ""}
+                              </span>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </Card>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        </>
+      )}
     </div>
   );
 }

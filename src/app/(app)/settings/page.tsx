@@ -96,17 +96,17 @@ export default function SettingsPage() {
     <div className="space-y-4 sm:space-y-6">
       <div className="border-b border-[var(--border-default)] pb-3 sm:pb-4">
         <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-[var(--text-primary)]">
-          Settings & PWA Configuration
+          Settings
         </h1>
         <p className="hidden sm:block text-xs sm:text-sm text-[var(--text-secondary)]">
-          Manage your unit system (kg/km vs lbs/mi), fixed daily nutrition targets, rest timer, and theme.
+          Manage units (kg/km vs lbs/mi), daily nutrition targets, rest timer, and theme.
         </p>
       </div>
 
       {savedBanner && (
         <div
           role="status"
-          className="animate-banner-in rounded-md border border-[var(--status-success)] bg-[var(--status-success-bg)] p-3 text-xs sm:text-sm font-medium text-[var(--status-success)] flex items-center justify-between gap-2"
+          className="rounded-2xl border border-[var(--status-success)] bg-[var(--status-success-bg)] p-3 text-xs sm:text-sm font-medium text-[var(--status-success)] flex items-center justify-between gap-2"
         >
           <span className="inline-flex items-center gap-2">
             <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -115,7 +115,7 @@ export default function SettingsPage() {
           <button
             type="button"
             onClick={() => setSavedBanner(null)}
-            className="underline font-semibold px-2 py-1"
+            className="ui-btn rounded-full px-3 py-1 text-xs font-semibold hover:bg-[var(--bg-surface)]/40 shrink-0"
           >
             Dismiss
           </button>
@@ -146,7 +146,7 @@ export default function SettingsPage() {
               <div className="grid grid-cols-2 gap-2.5">
                 <label
                   htmlFor="settings-unit-kg"
-                  className={`cursor-pointer min-h-[48px] flex items-center justify-between rounded-md border px-3 py-2 text-xs font-bold transition-[border-color,background-color,transform] duration-150 active:scale-[0.99] ${
+                  className={`cursor-pointer min-h-[48px] flex items-center justify-between rounded-2xl border px-3.5 py-2 text-xs font-bold transition-colors duration-150 ${
                     watchedUnit === "kg"
                       ? "border-[var(--accent-primary)] bg-[var(--accent-subtle)] text-[var(--accent-subtle-text)]"
                       : "border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-muted)]"
@@ -168,7 +168,7 @@ export default function SettingsPage() {
 
                 <label
                   htmlFor="settings-unit-lbs"
-                  className={`cursor-pointer min-h-[48px] flex items-center justify-between rounded-md border px-3 py-2 text-xs font-bold transition-[border-color,background-color,transform] duration-150 active:scale-[0.99] ${
+                  className={`cursor-pointer min-h-[48px] flex items-center justify-between rounded-2xl border px-3.5 py-2 text-xs font-bold transition-colors duration-150 ${
                     watchedUnit === "lbs"
                       ? "border-[var(--accent-primary)] bg-[var(--accent-subtle)] text-[var(--accent-subtle-text)]"
                       : "border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-muted)]"
@@ -208,7 +208,7 @@ export default function SettingsPage() {
                     <label
                       key={item.value}
                       htmlFor={`settings-theme-${item.value}`}
-                      className={`cursor-pointer min-h-[48px] flex items-center justify-center gap-1.5 rounded-md border px-2 py-2 text-xs font-bold transition-[border-color,background-color,transform] duration-150 active:scale-[0.98] ${
+                      className={`cursor-pointer min-h-[48px] flex items-center justify-center gap-1.5 rounded-2xl border px-2 py-2 text-xs font-bold transition-colors duration-150 has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-[var(--focus-ring)] has-[:focus-visible]:outline-offset-2 ${
                         watchedTheme === item.value
                           ? "border-[var(--accent-primary)] bg-[var(--accent-subtle)] text-[var(--accent-subtle-text)]"
                           : "border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-muted)]"
@@ -292,7 +292,7 @@ export default function SettingsPage() {
                         `Timezone updated to ${formatTimezoneWithUtcOffset(detectedTimezone)}.`
                       );
                     }}
-                    className="text-xs font-semibold text-[var(--accent-primary)] underline"
+                    className="ui-btn rounded-full bg-[var(--accent-subtle)] text-[var(--accent-subtle-text)] border border-[var(--accent-primary)]/40 px-2.5 py-1 text-xs font-bold hover:border-[var(--accent-primary)]"
                   >
                     Use Device Timezone
                   </button>
@@ -378,7 +378,7 @@ export default function SettingsPage() {
         <Card className="space-y-3">
           <div className="flex items-center gap-2">
             <Smartphone
-              className="h-5 w-5 text-[var(--accent-primary)]"
+              className="h-5 w-5 text-[var(--accent-text)]"
               aria-hidden="true"
             />
             <h2 className="text-base font-bold text-[var(--text-primary)]">

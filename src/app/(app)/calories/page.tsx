@@ -16,6 +16,7 @@ import {
 import {
   Button,
   Card,
+  ConfirmDialog,
   Label,
   Select,
   StatusTag,
@@ -78,6 +79,9 @@ export default function CaloriesPage() {
   const [aiReviewHeading, setAiReviewHeading] = useState("Detected Meal");
   const [aiInitialItems, setAiInitialItems] = useState<DetectedFoodItem[]>([]);
   const [quickLogMealType, setQuickLogMealType] = useState<MealType>("lunch");
+  const [pendingDeleteFoodLogId, setPendingDeleteFoodLogId] = useState<
+    string | null
+  >(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -261,38 +265,42 @@ export default function CaloriesPage() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 border-b border-[var(--border-default)] pb-3 sm:pb-4">
         <div>
           <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-[var(--text-primary)]">
-            Calorie & Macro Logbook
+            Calories
           </h1>
           <p className="hidden sm:block text-xs sm:text-sm text-[var(--text-secondary)]">
-            Fixed daily target: {profile.calorie_target_kcal} kcal ({profile.timezone})
+            Daily target: {profile.calorie_target_kcal} kcal ({profile.timezone})
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => setSelectedDate(shiftLocalDate(selectedDate, -1))}
-            aria-label="Previous day"
-          >
-            <ChevronLeft className="h-4 w-4" aria-hidden="true" />
-            <span>Prev</span>
-          </Button>
-          <div className="min-w-[140px] min-h-[44px] flex flex-col justify-center text-center rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-bold tabular-nums">
-            <div>{formatReadableLocalDate(selectedDate)}</div>
-            <div className="text-[11px] font-mono text-[var(--text-secondary)]">
-              {selectedDate === todayDateStr ? "Today" : selectedDate}
+          <div className="inline-flex items-center rounded-full border border-[var(--border-strong)] bg-[var(--bg-surface)] p-1 gap-1">
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setSelectedDate(shiftLocalDate(selectedDate, -1))}
+              aria-label="Previous day"
+            >
+              <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+              <span>Prev</span>
+            </Button>
+            <div className="min-w-[132px] px-2 text-center text-xs font-bold tabular-nums leading-tight">
+              <div className="text-[var(--text-primary)]">
+                {formatReadableLocalDate(selectedDate)}
+              </div>
+              <div className="text-[11px] font-mono text-[var(--text-secondary)]">
+                {selectedDate === todayDateStr ? "Today" : selectedDate}
+              </div>
             </div>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setSelectedDate(shiftLocalDate(selectedDate, 1))}
+              aria-label="Next day"
+            >
+              <span>Next</span>
+              <ChevronRight className="h-4 w-4" aria-hidden="true" />
+            </Button>
           </div>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => setSelectedDate(shiftLocalDate(selectedDate, 1))}
-            aria-label="Next day"
-          >
-            <span>Next</span>
-            <ChevronRight className="h-4 w-4" aria-hidden="true" />
-          </Button>
           {selectedDate !== todayDateStr && (
             <Button
               variant="secondary"
@@ -309,7 +317,7 @@ export default function CaloriesPage() {
       {scanBanner && (
         <div
           role={scanBanner.tone === "error" ? "alert" : "status"}
-          className={`animate-banner-in rounded-md border p-3 text-xs sm:text-sm font-medium flex items-start justify-between gap-3 ${
+          className={`rounded-2xl border p-3 text-xs sm:text-sm font-medium flex items-center justify-between gap-3 ${
             scanBanner.tone === "error"
               ? "border-[var(--status-danger)] bg-[var(--status-danger-bg)] text-[var(--status-danger)]"
               : scanBanner.tone === "success"
@@ -328,7 +336,7 @@ export default function CaloriesPage() {
           <button
             type="button"
             onClick={() => setScanBanner(null)}
-            className="text-xs underline font-semibold px-2 py-1"
+            className="ui-btn rounded-full px-3 py-1 text-xs font-semibold hover:bg-[var(--bg-surface)]/40 shrink-0"
           >
             Dismiss
           </button>
@@ -336,7 +344,7 @@ export default function CaloriesPage() {
       )}
 
       {/* Primary Focal Point: Daily Calorie Budget & Macro Progress */}
-      <Card className="space-y-4">
+      <Card className="space-y-4 border-[var(--border-strong)]">
         <div className="flex flex-wrap items-baseline justify-between gap-4">
           <div>
             <p className="text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)]">
@@ -365,9 +373,9 @@ export default function CaloriesPage() {
           </div>
         </div>
 
-        <div className="h-3 w-full rounded bg-[var(--bg-muted)] overflow-hidden border border-[var(--border-default)]">
+        <div className="h-3 w-full rounded-full bg-[var(--bg-muted)] overflow-hidden border border-[var(--border-default)]">
           <div
-            className="progress-fill h-full bg-[var(--accent-primary)]"
+            className="progress-fill h-full rounded-full bg-[var(--accent-primary)]"
             style={{
               width: `${Math.min(
                 100,
@@ -377,7 +385,7 @@ export default function CaloriesPage() {
           />
         </div>
 
-        <div className="grid grid-cols-3 gap-2 sm:gap-3 pt-1">
+        <div className="grid grid-cols-3 divide-x divide-[var(--border-default)] border-t border-[var(--border-default)] pt-3">
           {[
             {
               label: "Protein",
@@ -402,10 +410,10 @@ export default function CaloriesPage() {
             return (
               <div
                 key={macro.label}
-                className="rounded-md border border-[var(--border-default)] bg-[var(--bg-muted)] p-2 sm:p-3 space-y-1.5 sm:space-y-2 tabular-nums"
+                className="px-2 sm:px-3 first:pl-0 last:pr-0 space-y-1.5 tabular-nums"
               >
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between text-[11px] sm:text-xs gap-0.5">
-                  <span className="font-semibold text-[var(--text-secondary)]">
+                  <span className="font-bold text-[var(--text-primary)]">
                     {macro.label}
                   </span>
                   <span className="text-[var(--text-secondary)]">
@@ -415,10 +423,10 @@ export default function CaloriesPage() {
                     / {macro.target}g
                   </span>
                 </div>
-                <div className="h-2 w-full rounded bg-[var(--bg-surface)] overflow-hidden border border-[var(--border-default)]">
+                <div className="h-2 w-full rounded-full bg-[var(--bg-muted)] overflow-hidden border border-[var(--border-default)]">
                   <div
-                    className="progress-fill h-full bg-[var(--accent-primary)]"
-                    style={{ width: `${pct}%`, animationDelay: "120ms" }}
+                    className="progress-fill h-full rounded-full bg-[var(--accent-primary)]"
+                    style={{ width: `${pct}%` }}
                   />
                 </div>
               </div>
@@ -427,82 +435,70 @@ export default function CaloriesPage() {
         </div>
       </Card>
 
-      {/* AI Meal Scanner & Quick Logging Controls */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        <Card className="lg:col-span-7 space-y-3 border-[var(--border-strong)]">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className="text-base font-bold text-[var(--text-primary)]">
-                AI Meal Photo Scanner
-              </h2>
-              <p className="hidden sm:block text-xs text-[var(--text-secondary)]">
-                Photos are compressed under 2 MB, analyzed via Vision API, and discarded immediately. You always review before saving.
-              </p>
-            </div>
-
-            {quotaLoading ? (
-              <StatusTag tone="neutral">Loading quota...</StatusTag>
-            ) : quotaError ? (
-              <StatusTag tone="warning">{quotaError}</StatusTag>
-            ) : quota ? (
-              <StatusTag tone={quota.remaining > 2 ? "accent" : "warning"}>
-                {quota.remaining}/{quota.limit} scans left today
-              </StatusTag>
-            ) : null}
+      {/* Unified Quick Logging Toolbar */}
+      <Card className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-base font-bold text-[var(--text-primary)]">
+              Add Food
+            </h2>
+            <p className="hidden sm:block text-xs text-[var(--text-secondary)]">
+              Scan a meal photo to review AI macro estimates, enter macros manually, or copy yesterday.
+            </p>
           </div>
 
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="image/jpeg,image/png,image/webp"
-            capture="environment"
-            onChange={handlePhotoSelected}
-            className="sr-only"
-            id="meal-photo-input"
-          />
+          {quotaLoading ? (
+            <StatusTag tone="neutral">Loading quota...</StatusTag>
+          ) : quotaError ? (
+            <StatusTag tone="warning">{quotaError}</StatusTag>
+          ) : quota ? (
+            <StatusTag tone={quota.remaining > 2 ? "accent" : "warning"}>
+              {quota.remaining}/{quota.limit} scans left today
+            </StatusTag>
+          ) : null}
+        </div>
 
-          <div className="flex flex-wrap gap-2.5 pt-1">
-            <Button
-              variant="primary"
-              onClick={() => fileInputRef.current?.click()}
-              disabled={isScanning || (quota !== null && quota.remaining <= 0)}
-            >
-              <Camera className="h-4 w-4" aria-hidden="true" />
-              <span>
-                {isScanning
-                  ? "Compressing & Analyzing Photo..."
-                  : "Snap or Pick Meal Photo (AI)"}
-              </span>
-            </Button>
-          </div>
-        </Card>
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/jpeg,image/png,image/webp"
+          capture="environment"
+          onChange={handlePhotoSelected}
+          className="sr-only"
+          id="meal-photo-input"
+        />
 
-        <Card className="lg:col-span-5 space-y-3">
-          <h2 className="text-base font-bold text-[var(--text-primary)]">
-            Manual & Quick Actions
-          </h2>
-          <p className="hidden sm:block text-xs text-[var(--text-secondary)]">
-            Log known macros directly or repeat yesterday&apos;s meals in one tap.
-          </p>
-          <div className="flex flex-wrap gap-2.5 pt-1">
-            <Button variant="secondary" onClick={() => openManualModal("lunch")}>
-              <Plus className="h-4 w-4" aria-hidden="true" />
-              <span>Log Food Manually</span>
-            </Button>
+        <div className="grid grid-cols-1 sm:flex sm:flex-wrap items-center gap-2 pt-1">
+          <Button
+            variant="primary"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={isScanning || (quota !== null && quota.remaining <= 0)}
+          >
+            <Camera className="h-4 w-4" aria-hidden="true" />
+            <span>
+              {isScanning
+                ? "Analyzing Photo..."
+                : "Snap Meal Photo (AI)"}
+            </span>
+          </Button>
 
-            <Button
-              variant="outline"
-              onClick={handleCopyYesterday}
-              disabled={yesterdayCount === 0}
-            >
-              <Copy className="h-4 w-4" aria-hidden="true" />
-              <span>
-                Copy Yesterday ({yesterdayCount} item{yesterdayCount === 1 ? "" : "s"})
-              </span>
-            </Button>
-          </div>
-        </Card>
-      </div>
+          <Button variant="secondary" onClick={() => openManualModal("lunch")}>
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            <span>Log Manually</span>
+          </Button>
+
+          <Button
+            variant="outline"
+            onClick={handleCopyYesterday}
+            disabled={yesterdayCount === 0}
+          >
+            <Copy className="h-4 w-4" aria-hidden="true" />
+            <span>
+              Copy Yesterday ({yesterdayCount})
+            </span>
+          </Button>
+        </div>
+      </Card>
 
       {/* Meal Slots Breakdown */}
       <section aria-label="Daily meal slots" className="space-y-4">
@@ -560,12 +556,13 @@ export default function CaloriesPage() {
                       </p>
                     </div>
                     <Button
-                      variant="ghost"
+                      variant="secondary"
                       size="sm"
+                      aria-label={`Add item to ${slot.title}`}
                       onClick={() => openManualModal(slot.key)}
                     >
                       <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Add to {slot.title}</span>
+                      <span>Add</span>
                     </Button>
                   </div>
 
@@ -607,12 +604,12 @@ export default function CaloriesPage() {
                           </div>
 
                           <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => deleteFoodLog(item.id)}
+                            variant="danger-ghost"
+                            size="icon"
+                            onClick={() => setPendingDeleteFoodLogId(item.id)}
                             aria-label={`Remove ${item.name}`}
                           >
-                            <Trash2 className="h-4 w-4 text-[var(--status-danger)]" aria-hidden="true" />
+                            <Trash2 className="h-4 w-4" aria-hidden="true" />
                           </Button>
                         </li>
                       ))}
@@ -672,17 +669,17 @@ export default function CaloriesPage() {
 
         {savedFoods.length === 0 ? (
           <div className="py-4 text-xs text-[var(--text-secondary)]">
-            No custom saved foods yet. Click &ldquo;New Saved Food&rdquo; above or check &ldquo;Also save to My Saved Foods&rdquo; when logging a meal manually.
+            No saved foods yet. Add a staple above or check &ldquo;Also save to my Saved Foods Library&rdquo; when logging a meal.
           </div>
         ) : (
-          <ul className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <ul className="divide-y divide-[var(--border-default)]">
             {savedFoods.map((sf) => (
               <li
                 key={sf.id}
-                className="rounded-md border border-[var(--border-default)] bg-[var(--bg-muted)] p-3 flex items-center justify-between gap-3"
+                className="py-2.5 first:pt-0 last:pb-0 flex items-center justify-between gap-3"
               >
-                <div>
-                  <div className="text-sm font-bold text-[var(--text-primary)]">
+                <div className="min-w-0">
+                  <div className="text-sm font-bold text-[var(--text-primary)] truncate">
                     {sf.name}{" "}
                     <span className="text-xs font-normal text-[var(--text-secondary)]">
                       ({sf.serving_label})
@@ -693,7 +690,7 @@ export default function CaloriesPage() {
                     {sf.fat_g}g
                   </div>
                 </div>
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1.5 shrink-0">
                   <Button
                     variant="primary"
                     size="sm"
@@ -714,12 +711,12 @@ export default function CaloriesPage() {
                     <span>+ Log</span>
                   </Button>
                   <Button
-                    variant="ghost"
-                    size="sm"
+                    variant="danger-ghost"
+                    size="icon"
                     onClick={() => deleteSavedFood(sf.id)}
                     aria-label={`Delete saved food ${sf.name}`}
                   >
-                    <Trash2 className="h-4 w-4 text-[var(--status-danger)]" aria-hidden="true" />
+                    <Trash2 className="h-4 w-4" aria-hidden="true" />
                   </Button>
                 </div>
               </li>
@@ -750,6 +747,33 @@ export default function CaloriesPage() {
         onClose={() => setIsSavedFoodModalOpen(false)}
         onCreateSavedFood={handleSavedFoodCreate}
       />
+
+      {(() => {
+        const targetLog = pendingDeleteFoodLogId
+          ? foodLogs.find((f) => f.id === pendingDeleteFoodLogId) ?? null
+          : null;
+        return (
+          <ConfirmDialog
+            isOpen={Boolean(pendingDeleteFoodLogId)}
+            onClose={() => setPendingDeleteFoodLogId(null)}
+            onConfirm={async () => {
+              if (!pendingDeleteFoodLogId) return;
+              const idToDelete = pendingDeleteFoodLogId;
+              setPendingDeleteFoodLogId(null);
+              await deleteFoodLog(idToDelete);
+            }}
+            title="Delete Food Log?"
+            message={
+              targetLog
+                ? `Remove "${targetLog.name}" (${targetLog.calories_kcal} kcal) from your ${targetLog.meal_type} log?`
+                : "Remove this logged food item?"
+            }
+            confirmLabel="Delete Log"
+            cancelLabel="Keep Log"
+            tone="danger"
+          />
+        );
+      })()}
     </div>
   );
 }

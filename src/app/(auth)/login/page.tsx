@@ -7,6 +7,7 @@ import { AlertCircle, CheckCircle2, LogIn } from "lucide-react";
 import { Button, Card, Input, Label } from "@/components/ui/primitives";
 import { useCalGym } from "@/lib/store";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
+import { getAuthCallbackUrl } from "@/lib/supabase/config";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -81,7 +82,7 @@ export default function LoginPage() {
     const { error } = await supabase.auth.signInWithOAuth({
       provider: "google",
       options: {
-        redirectTo: `${window.location.origin}/auth/callback`,
+        redirectTo: getAuthCallbackUrl("/"),
       },
     });
     if (error) {
@@ -109,7 +110,7 @@ export default function LoginPage() {
       {errorMsg && (
         <div
           role="alert"
-          className="rounded-md border border-[var(--status-danger)] bg-[var(--status-danger-bg)] p-3 text-xs font-medium text-[var(--status-danger)] flex items-start gap-2"
+          className="rounded-2xl border border-[var(--status-danger)] bg-[var(--status-danger-bg)] p-3 text-xs font-medium text-[var(--status-danger)] flex items-start gap-2"
         >
           <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
           <span>{errorMsg}</span>
@@ -165,10 +166,10 @@ export default function LoginPage() {
         </Button>
 
         {isDemoMode && (
-          <div className="rounded-md border border-[var(--border-strong)] bg-[var(--bg-muted)] p-3 space-y-2">
+          <div className="rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-muted)] p-3.5 space-y-2">
             <div className="flex items-start gap-2 text-xs text-[var(--text-secondary)]">
               <CheckCircle2
-                className="h-4 w-4 shrink-0 text-[var(--accent-primary)] mt-0.5"
+                className="h-4 w-4 shrink-0 text-[var(--accent-text)] mt-0.5"
                 aria-hidden="true"
               />
               <span>
@@ -192,7 +193,7 @@ export default function LoginPage() {
         Need an account?{" "}
         <Link
           href="/signup"
-          className="font-semibold text-[var(--accent-primary)] underline py-2 px-1 inline-block"
+          className="font-semibold text-[var(--accent-text)] underline py-2 px-1 inline-block"
         >
           Create a CalGym account
         </Link>

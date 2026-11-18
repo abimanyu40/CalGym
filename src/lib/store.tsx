@@ -195,7 +195,6 @@ interface CalGymContextValue {
     weight_kg: number;
     body_fat_pct?: number | null;
   }) => Promise<void>;
-  deleteBodyMetric: (id: string) => Promise<void>;
   signOutUser: () => Promise<void>;
 }
 
@@ -382,6 +381,7 @@ export function CalGymProvider({ children }: { children: React.ReactNode }) {
   const [savedFoods, setSavedFoods] = useState<SavedFoodEntry[]>([]);
   const [templates, setTemplates] =
     useState<WorkoutTemplateItem[]>(DEFAULT_TEMPLATES);
+  const [deletedTemplateIds, setDeletedTemplateIds] = useState<string[]>([]);
   const [workoutSessions, setWorkoutSessions] = useState<WorkoutSessionEntry[]>(
     []
   );
@@ -397,6 +397,8 @@ export function CalGymProvider({ children }: { children: React.ReactNode }) {
   savedFoodsRef.current = savedFoods;
   const templatesRef = useRef(templates);
   templatesRef.current = templates;
+  const deletedTemplateIdsRef = useRef(deletedTemplateIds);
+  deletedTemplateIdsRef.current = deletedTemplateIds;
   const workoutSessionsRef = useRef(workoutSessions);
   workoutSessionsRef.current = workoutSessions;
   const bodyMetricsRef = useRef(bodyMetrics);
@@ -529,11 +531,29 @@ export function CalGymProvider({ children }: { children: React.ReactNode }) {
           }
           if (Array.isArray(parsed.savedFoods))
             setSavedFoods(parsed.savedFoods);
-          if (Array.isArray(parsed.templates) && parsed.templates.length > 0) {
+          const restoredDeletedTemplateIds: string[] = Array.isArray(
+            parsed.deletedTemplateIds
+          )
+            ? (parsed.deletedTemplateIds as string[])
+            : Array.isArray(parsed.templates)
+              ? Array.from(STARTER_TEMPLATE_IDS).filter(
+                  (starterId) =>
+                    !(parsed.templates as WorkoutTemplateItem[]).some(
+                      (t) => t.id === starterId
+                    )
+                )
+              : [];
+          deletedTemplateIdsRef.current = restoredDeletedTemplateIds;
+          setDeletedTemplateIds(restoredDeletedTemplateIds);
+          if (Array.isArray(parsed.templates)) {
+            const deletedSet = new Set(restoredDeletedTemplateIds);
             const customOnly = (parsed.templates as WorkoutTemplateItem[]).filter(
-              (t) => !STARTER_TEMPLATE_IDS.has(t.id)
+              (t) => !STARTER_TEMPLATE_IDS.has(t.id) && !deletedSet.has(t.id)
             );
-            setTemplates([...DEFAULT_TEMPLATES, ...customOnly]);
+            const starterRemaining = DEFAULT_TEMPLATES.filter(
+              (t) => !deletedSet.has(t.id)
+            );
+            setTemplates([...starterRemaining, ...customOnly]);
           }
           if (Array.isArray(parsed.workoutSessions)) {
             const cleanSessions = (
@@ -745,8 +765,11 @@ export function CalGymProvider({ children }: { children: React.ReactNode }) {
             });
             tplExByTemplate.set(te.template_id, list);
           }
+          const deletedSet = new Set(deletedTemplateIdsRef.current);
           const loadedTemplates: WorkoutTemplateItem[] = tplRes.data
-            .filter((t) => !STARTER_TEMPLATE_IDS.has(t.id))
+            .filter(
+              (t) => !STARTER_TEMPLATE_IDS.has(t.id) && !deletedSet.has(t.id)
+            )
             .map((t) => ({
               id: t.id,
               user_id: t.user_id,
@@ -754,7 +777,10 @@ export function CalGymProvider({ children }: { children: React.ReactNode }) {
               created_at: t.created_at,
               exercises: tplExByTemplate.get(t.id) ?? [],
             }));
-          setTemplates([...DEFAULT_TEMPLATES, ...loadedTemplates]);
+          const starterRemaining = DEFAULT_TEMPLATES.filter(
+            (t) => !deletedSet.has(t.id)
+          );
+          setTemplates([...starterRemaining, ...loadedTemplates]);
         }
         if (sessRes.data) {
           const demoSessIds = sessRes.data
@@ -845,6 +871,8 @@ export function CalGymProvider({ children }: { children: React.ReactNode }) {
           setCustomExercises([]);
           setFoodLogs([]);
           setSavedFoods([]);
+          deletedTemplateIdsRef.current = [];
+          setDeletedTemplateIds([]);
           setTemplates(DEFAULT_TEMPLATES);
           setWorkoutSessions([]);
           setBodyMetrics([]);
@@ -874,6 +902,7 @@ export function CalGymProvider({ children }: { children: React.ReactNode }) {
           foodLogs,
           savedFoods,
           templates,
+          deletedTemplateIds,
           workoutSessions,
           bodyMetrics,
         })
@@ -889,6 +918,7 @@ export function CalGymProvider({ children }: { children: React.ReactNode }) {
     foodLogs,
     savedFoods,
     templates,
+    deletedTemplateIds,
     workoutSessions,
     bodyMetrics,
   ]);
@@ -1054,7 +1084,9 @@ export function CalGymProvider({ children }: { children: React.ReactNode }) {
 
   const copyFoodLogsFromDate = useCallback(
     async (fromDate: string, toDate: string): Promise<number> => {
-      const sourceItems = foodLogs.filter((f) => f.log_date === fromDate);
+      const sourceItems = foodLogsRef.current.filter(
+        (f) => f.log_date === fromDate
+      );
       if (sourceItems.length === 0) return 0;
 
       const batch = sourceItems.map((item) => ({
@@ -1072,7 +1104,7 @@ export function CalGymProvider({ children }: { children: React.ReactNode }) {
       await addFoodLogsBatch(batch);
       return batch.length;
     },
-    [foodLogs, addFoodLogsBatch]
+    [addFoodLogsBatch]
   );
 
   const addSavedFood = useCallback(
@@ -1274,7 +1306,39 @@ export function CalGymProvider({ children }: { children: React.ReactNode }) {
   const deleteTemplate = useCallback(
     async (id: string) => {
       const prevTemplates = templatesRef.current;
-      setTemplates((prev) => prev.filter((t) => t.id !== id));
+      const prevDeletedIds = deletedTemplateIdsRef.current;
+      const nextTemplates = prevTemplates.filter((t) => t.id !== id);
+      const nextDeletedIds = prevDeletedIds.includes(id)
+        ? prevDeletedIds
+        : [...prevDeletedIds, id];
+
+      templatesRef.current = nextTemplates;
+      deletedTemplateIdsRef.current = nextDeletedIds;
+      setTemplates(nextTemplates);
+      setDeletedTemplateIds(nextDeletedIds);
+
+      // Flush immediately to localStorage so a quick reload never resurrects the deleted template.
+      try {
+        const storageKey = supabaseConfigured
+          ? getStorageKeyForUser(profileRef.current.id)
+          : STORAGE_KEY;
+        window.localStorage.setItem(
+          storageKey,
+          JSON.stringify({
+            profile: profileRef.current,
+            customExercises: customExercisesRef.current,
+            foodLogs: foodLogsRef.current,
+            savedFoods: savedFoodsRef.current,
+            templates: nextTemplates,
+            deletedTemplateIds: nextDeletedIds,
+            workoutSessions: workoutSessionsRef.current,
+            bodyMetrics: bodyMetricsRef.current,
+          })
+        );
+      } catch {
+        // Storage quota full
+      }
+
       if (
         supabaseConfigured &&
         !STARTER_TEMPLATE_IDS.has(id) &&
@@ -1288,7 +1352,10 @@ export function CalGymProvider({ children }: { children: React.ReactNode }) {
         if (error) {
           recordSupabaseError(error, "Failed to delete workout template");
           if (!shouldKeepLocalOnError(error)) {
+            templatesRef.current = prevTemplates;
+            deletedTemplateIdsRef.current = prevDeletedIds;
             setTemplates(prevTemplates);
+            setDeletedTemplateIds(prevDeletedIds);
           }
         }
       }
@@ -1318,7 +1385,8 @@ export function CalGymProvider({ children }: { children: React.ReactNode }) {
     }): Promise<WorkoutSessionEntry> => {
       const { id: userId } = await resolveAuthenticatedUserId();
       const sessionId = isValidUuid(input.id) ? input.id : makeId();
-      const now = new Date().toISOString();
+      const startedMs = Date.parse(input.started_at);
+      const fallbackBaseMs = Number.isFinite(startedMs) ? startedMs : Date.now();
       const dbTemplateId =
         input.template_id &&
         isValidUuid(input.template_id) &&
@@ -1346,7 +1414,8 @@ export function CalGymProvider({ children }: { children: React.ReactNode }) {
           distance_km: s.distance_km,
           completed: s.completed,
           is_pr: false,
-          created_at: s.created_at ?? now,
+          created_at:
+            s.created_at ?? new Date(fallbackBaseMs + idx).toISOString(),
         })),
       };
 
@@ -1356,7 +1425,8 @@ export function CalGymProvider({ children }: { children: React.ReactNode }) {
       const sortedSessions = [rawSession, ...withoutCurrent].sort(
         compareSessionsNewestFirst
       );
-      const recomputed = recomputeAllSessionPRs(sortedSessions, exercises);
+      const allExercises = [...SEED_EXERCISES, ...customExercisesRef.current];
+      const recomputed = recomputeAllSessionPRs(sortedSessions, allExercises);
       const savedResult =
         recomputed.find((s) => s.id === sessionId) ?? rawSession;
 
@@ -1390,6 +1460,12 @@ export function CalGymProvider({ children }: { children: React.ReactNode }) {
               recordSupabaseError(setsErr, "Failed to sync workout sets");
               if (!shouldKeepLocalOnError(setsErr)) {
                 setWorkoutSessions(prevSessions);
+                if (!previousSession) {
+                  void supabase
+                    .from("workout_sessions")
+                    .delete()
+                    .eq("id", savedResult.id);
+                }
                 return savedResult;
               }
             }
@@ -1416,7 +1492,6 @@ export function CalGymProvider({ children }: { children: React.ReactNode }) {
       return savedResult;
     },
     [
-      exercises,
       recomputeAllSessionPRs,
       supabaseConfigured,
       resolveAuthenticatedUserId,
@@ -1427,10 +1502,11 @@ export function CalGymProvider({ children }: { children: React.ReactNode }) {
   const deleteWorkoutSession = useCallback(
     async (id: string) => {
       const prevSessions = workoutSessionsRef.current;
+      const allExercises = [...SEED_EXERCISES, ...customExercisesRef.current];
       setWorkoutSessions((prev) =>
         recomputeAllSessionPRs(
           prev.filter((s) => s.id !== id),
-          exercises
+          allExercises
         )
       );
       if (supabaseConfigured && isValidUuid(id)) {
@@ -1447,7 +1523,7 @@ export function CalGymProvider({ children }: { children: React.ReactNode }) {
         }
       }
     },
-    [exercises, recomputeAllSessionPRs, supabaseConfigured, recordSupabaseError]
+    [recomputeAllSessionPRs, supabaseConfigured, recordSupabaseError]
   );
 
   const addBodyMetric = useCallback(
@@ -1496,27 +1572,6 @@ export function CalGymProvider({ children }: { children: React.ReactNode }) {
     [supabaseConfigured, resolveAuthenticatedUserId, recordSupabaseError]
   );
 
-  const deleteBodyMetric = useCallback(
-    async (id: string) => {
-      const prevMetrics = bodyMetricsRef.current;
-      setBodyMetrics((prev) => prev.filter((m) => m.id !== id));
-      if (supabaseConfigured && isValidUuid(id)) {
-        const supabase = createSupabaseBrowserClient();
-        const { error } = await supabase
-          .from("body_metrics")
-          .delete()
-          .eq("id", id);
-        if (error) {
-          recordSupabaseError(error, "Failed to delete body metric");
-          if (!shouldKeepLocalOnError(error)) {
-            setBodyMetrics(prevMetrics);
-          }
-        }
-      }
-    },
-    [supabaseConfigured, recordSupabaseError]
-  );
-
   const signOutUser = useCallback(async () => {
     if (supabaseConfigured) {
       const supabase = createSupabaseBrowserClient();
@@ -1556,7 +1611,6 @@ export function CalGymProvider({ children }: { children: React.ReactNode }) {
       saveWorkoutSession,
       deleteWorkoutSession,
       addBodyMetric,
-      deleteBodyMetric,
       signOutUser,
     }),
     [
@@ -1586,7 +1640,6 @@ export function CalGymProvider({ children }: { children: React.ReactNode }) {
       saveWorkoutSession,
       deleteWorkoutSession,
       addBodyMetric,
-      deleteBodyMetric,
       signOutUser,
     ]
   );

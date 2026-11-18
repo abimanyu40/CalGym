@@ -75,7 +75,7 @@ export default function OnboardingPage() {
           <div className="grid grid-cols-2 gap-3">
             <label
               htmlFor="unit-kg"
-              className={`min-h-[48px] flex items-center justify-between rounded-md border px-3 py-2.5 text-sm font-semibold ${
+              className={`min-h-[48px] flex items-center justify-between rounded-2xl border px-3.5 py-2.5 text-sm font-semibold ${
                 selectedUnit === "kg"
                   ? "border-[var(--accent-primary)] bg-[var(--accent-subtle)] text-[var(--accent-subtle-text)]"
                   : "border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-primary)]"
@@ -93,7 +93,7 @@ export default function OnboardingPage() {
 
             <label
               htmlFor="unit-lbs"
-              className={`min-h-[48px] flex items-center justify-between rounded-md border px-3 py-2.5 text-sm font-semibold ${
+              className={`min-h-[48px] flex items-center justify-between rounded-2xl border px-3.5 py-2.5 text-sm font-semibold ${
                 selectedUnit === "lbs"
                   ? "border-[var(--accent-primary)] bg-[var(--accent-subtle)] text-[var(--accent-subtle-text)]"
                   : "border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-primary)]"
@@ -119,7 +119,7 @@ export default function OnboardingPage() {
             <button
               type="button"
               onClick={() => setValue("timezone", detectedTz)}
-              className="text-xs font-semibold text-[var(--accent-primary)] underline min-h-[32px] px-1 inline-flex items-center gap-1"
+              className="ui-btn rounded-full bg-[var(--accent-subtle)] text-[var(--accent-subtle-text)] border border-[var(--accent-primary)]/40 px-2.5 py-1 text-xs font-bold inline-flex items-center gap-1 hover:border-[var(--accent-primary)]"
             >
               <Compass className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Use Detected ({detectedTz})</span>

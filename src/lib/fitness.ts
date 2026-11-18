@@ -59,7 +59,7 @@ export function evaluateStrengthPRs<T extends EvaluableSet>(
 ): EvaluatedSet<T>[] {
   const best1RmByExercise = new Map<string, number>();
 
-  const sorted = [...setsInChronologicalOrder].sort((a, b) =>
+  const sorted = setsInChronologicalOrder.toSorted((a, b) =>
     a.created_at.localeCompare(b.created_at)
   );
 
@@ -150,7 +150,7 @@ export function buildLastExerciseSetsMap(
   excludeSessionId?: string | null
 ): Map<string, ExerciseLastSessionSummary> {
   const result = new Map<string, ExerciseLastSessionSummary>();
-  const orderedSessions = [...sessions].sort(compareSessionsNewestFirst);
+  const orderedSessions = sessions.toSorted(compareSessionsNewestFirst);
 
   for (const sess of orderedSessions) {
     if (excludeSessionId && sess.id === excludeSessionId) continue;
@@ -165,7 +165,7 @@ export function buildLastExerciseSetsMap(
     }
 
     for (const [exerciseId, completedSets] of groupedInSession.entries()) {
-      const sortedSets = [...completedSets].sort(
+      const sortedSets = completedSets.toSorted(
         (a, b) => a.set_number - b.set_number
       );
       result.set(exerciseId, {

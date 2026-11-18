@@ -19,7 +19,11 @@ import {
   ArrowRight,
 } from "lucide-react";
 import { useCalGym } from "@/lib/store";
-import { formatClock, useActiveWorkout } from "@/lib/active-workout";
+import {
+  formatClock,
+  useActiveWorkout,
+  useActiveWorkoutClock,
+} from "@/lib/active-workout";
 import { getPairedDistanceUnit } from "@/lib/units";
 import { formatTimezoneWithUtcOffset } from "@/lib/dates";
 import { OfflineBanner } from "@/components/offline-banner";
@@ -40,6 +44,115 @@ const NAV_ITEMS: NavItem[] = [
   { href: "/settings", label: "Settings", group: "system", icon: Settings },
 ];
 
+function SidebarWorkoutClockBadge() {
+  const { elapsedSec } = useActiveWorkoutClock();
+  return (
+    <span
+      className="inline-flex items-center gap-1 rounded-full bg-[var(--status-success-bg)] border border-[var(--status-success)] px-2 py-0.5 text-[10px] font-mono font-bold text-[var(--status-success)] tabular-nums"
+      title="Workout active in background"
+    >
+      <span
+        className="h-1.5 w-1.5 rounded-full bg-[var(--status-success)]"
+        aria-hidden="true"
+      />
+      {formatClock(elapsedSec)}
+    </span>
+  );
+}
+
+function FloatingWorkoutOverlay({
+  workoutName,
+  completedSetsCount,
+  totalSetsCount,
+  restRunning,
+  toggleRest,
+  onDismiss,
+}: {
+  workoutName: string;
+  completedSetsCount: number;
+  totalSetsCount: number;
+  restRunning: boolean;
+  toggleRest: () => void;
+  onDismiss: () => void;
+}) {
+  const { elapsedSec, restRemainingSec } = useActiveWorkoutClock();
+  return (
+    <aside
+      aria-label="Active workout in progress"
+      className="fixed bottom-[calc(5.75rem+env(safe-area-inset-bottom))] inset-x-3 md:inset-x-auto md:bottom-5 md:right-5 md:w-[390px] z-40 rounded-3xl border-2 border-[var(--accent-primary)] bg-[var(--bg-surface)] p-3.5 shadow-lg"
+    >
+      <div className="flex items-center justify-between gap-2">
+        <Link
+          href="/gym"
+          className="flex-1 min-w-0 flex items-center gap-2.5 group rounded-xl focus:outline-none"
+        >
+          <span className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--accent-primary)] text-white">
+            <Dumbbell className="h-4 w-4" aria-hidden="true" />
+            <span
+              className="absolute -top-1 -right-1 h-2.5 w-2.5 rounded-full bg-[var(--status-success)] ring-2 ring-[var(--bg-surface)]"
+              aria-hidden="true"
+            />
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5">
+              <span className="truncate text-xs sm:text-sm font-extrabold text-[var(--text-primary)] group-hover:text-[var(--accent-text)] transition-colors">
+                {workoutName || "Workout Session"}
+              </span>
+            </div>
+            <div className="flex items-center gap-2 text-[11px] text-[var(--text-secondary)] tabular-nums">
+              <span className="font-mono font-bold text-[var(--status-success)]">
+                {formatClock(elapsedSec)}
+              </span>
+              <span aria-hidden="true">|</span>
+              <span>
+                {completedSetsCount}/{totalSetsCount} sets
+              </span>
+              {restRemainingSec > 0 && (
+                <>
+                  <span aria-hidden="true">|</span>
+                  <span className="inline-flex items-center gap-1 font-mono font-bold text-[var(--accent-text)]">
+                    <Timer className="h-3 w-3" aria-hidden="true" />
+                    Rest {formatClock(restRemainingSec)}
+                    {!restRunning && " (Paused)"}
+                  </span>
+                </>
+              )}
+            </div>
+          </div>
+        </Link>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          {restRemainingSec > 0 && (
+            <button
+              type="button"
+              onClick={toggleRest}
+              className="ui-btn min-h-[36px] rounded-full border border-[var(--border-strong)] bg-[var(--bg-muted)] px-3 py-1 text-[11px] font-bold text-[var(--text-primary)] hover:bg-[var(--border-default)]"
+            >
+              {restRunning ? "Pause" : "Resume"}
+            </button>
+          )}
+          <Link
+            href="/gym"
+            className="ui-btn ui-btn-primary inline-flex min-h-[36px] items-center gap-1 rounded-full bg-[var(--accent-primary)] px-3.5 py-1 text-xs font-bold text-white hover:bg-[var(--accent-hover)]"
+          >
+            <span>Open</span>
+            <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+          </Link>
+          <button
+            type="button"
+            onClick={onDismiss}
+            aria-label="Hide workout overlay on this tab (workout keeps running in background)"
+            title="Hide overlay on this tab (keeps running in background)"
+            className="ui-btn inline-flex h-9 w-9 items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--bg-muted)] hover:text-[var(--text-primary)]"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+      </div>
+    </aside>
+  );
+}
+
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
@@ -56,13 +169,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   // Dismissing the floating workout bar hides it for the current tab visit;
   // navigating to another tab or back to Gym brings it back while the workout is active.
   const [dismissedOnPath, setDismissedOnPath] = useState<string | null>(null);
+  const [optimisticHref, setOptimisticHref] = useState<string | null>(null);
+
+  useEffect(() => {
+    setOptimisticHref(null);
+  }, [pathname]);
 
   const {
     active: workoutActive,
     workoutName,
     blocks: workoutBlocks,
-    elapsedSec,
-    restRemainingSec,
     restRunning,
     toggleRest,
   } = useActiveWorkout();
@@ -118,9 +234,22 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     updateProfile({ theme: next });
   };
 
+  const effectivePath = optimisticHref ?? pathname;
+
   const isNavActive = (href: string) => {
-    if (href === "/") return pathname === "/";
-    return pathname === href || pathname.startsWith(`${href}/`);
+    if (href === "/") return effectivePath === "/";
+    return effectivePath === href || effectivePath.startsWith(`${href}/`);
+  };
+
+  const activeNavIndex = Math.max(
+    0,
+    NAV_ITEMS.findIndex((item) => isNavActive(item.href))
+  );
+
+  const handleNavClick = (href: string) => {
+    if (!isNavActive(href)) {
+      setOptimisticHref(href);
+    }
   };
 
   return (
@@ -144,14 +273,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <button
               type="button"
               onClick={handleCopyGrantSql}
-              className="rounded border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 py-1 text-xs font-semibold text-[var(--accent-primary)] hover:bg-[var(--bg-primary)] min-h-[32px]"
+              className="ui-btn rounded-full border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-1 text-xs font-semibold text-[var(--accent-text)] hover:bg-[var(--bg-primary)] min-h-[32px]"
             >
               {copiedGrantSql ? "Copied SQL Fix" : "Copy SQL Fix for Supabase"}
             </button>
             <button
               type="button"
               onClick={dismissDbSyncWarning}
-              className="rounded px-2 py-1 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] min-h-[32px]"
+              className="ui-btn rounded-full px-3 py-1 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)] min-h-[32px]"
             >
               Dismiss
             </button>
@@ -166,14 +295,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           className="bg-[var(--bg-muted)] border-b border-[var(--border-default)] px-3 py-1.5 text-xs text-[var(--text-secondary)] flex flex-wrap items-center justify-between gap-2"
         >
           <span className="inline-flex items-center gap-1.5 font-medium text-[var(--text-primary)]">
-            <Database className="h-3.5 w-3.5 text-[var(--accent-primary)]" aria-hidden="true" />
+            <Database className="h-3.5 w-3.5 text-[var(--accent-text)]" aria-hidden="true" />
             <span>
               Local Demo Mode: Supabase env vars not configured in .env.local. Entries persist in browser storage.
             </span>
           </span>
           <Link
             href="/onboarding"
-            className="underline font-semibold text-[var(--accent-primary)] py-1 px-2 min-h-[32px] inline-flex items-center"
+            className="ui-btn rounded-full border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-1 text-xs font-semibold text-[var(--accent-text)] hover:border-[var(--accent-primary)] min-h-[32px] inline-flex items-center"
           >
             Edit Onboarding Targets
           </Link>
@@ -181,18 +310,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       )}
 
       {/* Top Mobile & Tablet Header */}
-      <header className="sticky top-0 z-30 border-b border-[var(--border-default)] bg-[var(--bg-surface)]/95 backdrop-blur-md px-3 sm:px-4 py-2 sm:py-2.5 flex items-center justify-between">
+      <header className="sticky top-0 z-30 border-b border-[var(--border-default)] bg-[var(--bg-surface)] px-3 sm:px-4 py-2 sm:py-2.5 flex items-center justify-between">
         <div className="flex items-center gap-3">
           <Link
             href="/"
             className="text-lg font-extrabold tracking-tight text-[var(--text-primary)] min-h-[44px] inline-flex items-center gap-2"
           >
-            <span className="inline-flex h-7 w-7 items-center justify-center rounded bg-[var(--accent-primary)] text-xs font-black text-white">
+            <span className="inline-flex h-7 w-7 items-center justify-center rounded-xl bg-[var(--accent-primary)] text-xs font-black text-white">
               CG
             </span>
             <span>CalGym</span>
           </Link>
-          <span className="hidden sm:inline-block rounded border border-[var(--border-strong)] bg-[var(--bg-muted)] px-2 py-0.5 text-xs font-mono font-semibold text-[var(--text-secondary)] uppercase tabular-nums">
+          <span className="hidden sm:inline-flex items-center rounded-full border border-[var(--border-strong)] bg-[var(--bg-muted)] px-2.5 py-1 text-xs font-mono font-semibold text-[var(--text-secondary)] uppercase tabular-nums">
             {profile.weight_unit} / {distUnit}
           </span>
         </div>
@@ -201,7 +330,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <Link
             href="/settings#timezone-section"
             title="Change timezone in Settings"
-            className="hidden sm:inline-flex items-center rounded border border-[var(--border-default)] bg-[var(--bg-muted)] px-2.5 py-1 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)] font-mono transition-colors"
+            className="ui-btn hidden sm:inline-flex items-center rounded-full border border-[var(--border-default)] bg-[var(--bg-muted)] px-3 py-1.5 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)] font-mono"
           >
             {formatTimezoneWithUtcOffset(profile.timezone)}
           </Link>
@@ -213,7 +342,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 ? "Switch to light theme"
                 : "Switch to dark theme"
             }
-            className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center gap-1.5 rounded-md border border-[var(--border-strong)] bg-[var(--bg-muted)] px-3 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--border-default)]"
+            className="ui-btn min-h-[44px] min-w-[44px] inline-flex items-center justify-center gap-1.5 rounded-full border border-[var(--border-strong)] bg-[var(--bg-muted)] px-3.5 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--border-default)]"
           >
             {profile.theme === "dark" ? (
               <>
@@ -231,105 +360,58 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </header>
 
       <div className="flex-1 flex">
-        {/* Desktop & Tablet Left Navigation Rail (Reflows from mobile bottom nav at md breakpoint) */}
+        {/* Desktop & Tablet Floating Navigation Rail */}
         <aside
           aria-label="Desktop navigation rail"
           className={cn(
-            "hidden md:flex flex-col justify-between border-r border-[var(--border-default)] bg-[var(--bg-surface)] p-3 shrink-0 transition-all",
+            "hidden md:flex flex-col justify-between border border-[var(--border-default)] bg-[var(--bg-surface)] p-3 shrink-0 transition-[width] duration-200 md:my-4 md:ml-4 md:rounded-3xl md:sticky md:top-[4.5rem] md:self-start md:min-h-[400px] md:max-h-[calc(100dvh-6rem)] floating-desktop-rail",
             railCollapsed ? "w-20" : "w-60"
           )}
         >
-          <nav aria-label="Main navigation" className="space-y-6">
-            <div>
-              {!railCollapsed && (
-                <p className="px-3 mb-2 text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
-                  Daily Logging
-                </p>
-              )}
-              <ul className="space-y-1.5">
-                {NAV_ITEMS.filter((i) => i.group === "daily").map((item) => {
+          <nav aria-label="Main navigation">
+            {!railCollapsed && (
+              <p className="px-3 mb-2 text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                Navigation
+              </p>
+            )}
+            <div className="relative">
+              <span
+                aria-hidden="true"
+                style={{ "--nav-index": activeNavIndex } as React.CSSProperties}
+                className="desktop-nav-pill pointer-events-none absolute top-0 left-0 right-0 h-1/5 py-0.5"
+              >
+                <span className="block h-full w-full rounded-xl bg-[var(--bg-muted)] border border-[var(--border-default)] border-l-4 border-l-[var(--accent-primary)]" />
+              </span>
+              <ul className="relative z-10 grid grid-rows-5">
+                {NAV_ITEMS.map((item) => {
                   const Icon = item.icon;
                   const active = isNavActive(item.href);
                   return (
-                    <li key={item.href}>
+                    <li key={item.href} className="py-0.5">
                       <Link
                         href={item.href}
                         prefetch={true}
+                        onClick={() => handleNavClick(item.href)}
                         aria-current={active ? "page" : undefined}
                         aria-label={railCollapsed ? item.label : undefined}
                         title={railCollapsed ? item.label : undefined}
                         className={cn(
-                          "min-h-[44px] flex items-center gap-3 rounded-md px-3 py-2.5 text-sm transition-[color,background-color,border-color] duration-200 border-l-4",
+                          "floating-nav-link min-h-[44px] flex items-center gap-3 rounded-xl px-3 py-2 text-sm transition-colors duration-200",
+                          railCollapsed && "justify-center px-0",
                           active
-                            ? "border-[var(--accent-primary)] bg-[var(--bg-muted)] font-bold text-[var(--text-primary)]"
-                            : "border-transparent font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-muted)] hover:text-[var(--text-primary)]"
+                            ? "font-bold text-[var(--text-primary)]"
+                            : "font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                         )}
                       >
-                        <Icon className="h-5 w-5 shrink-0" aria-hidden={true} />
+                        <Icon
+                          className="floating-nav-item-icon h-5 w-5 shrink-0"
+                          aria-hidden={true}
+                        />
                         {!railCollapsed && (
                           <span className="flex-1 flex items-center justify-between">
                             <span>{item.label}</span>
                             {item.href === "/gym" && workoutActive && (
-                              <span
-                                className="inline-flex items-center gap-1 rounded-full bg-[var(--status-success-bg)] border border-[var(--status-success)] px-1.5 py-0.5 text-[10px] font-mono font-bold text-[var(--status-success)] tabular-nums"
-                                title="Workout active in background"
-                              >
-                                <span
-                                  className="h-1.5 w-1.5 rounded-full bg-[var(--status-success)] animate-pulse"
-                                  aria-hidden="true"
-                                />
-                                {formatClock(elapsedSec)}
-                              </span>
-                            )}
-                          </span>
-                        )}
-                      </Link>
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
-
-            <div>
-              {!railCollapsed && (
-                <p className="px-3 mb-2 text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
-                  Progress & Config
-                </p>
-              )}
-              <ul className="space-y-1.5">
-                {NAV_ITEMS.filter((i) => i.group === "system").map((item) => {
-                  const Icon = item.icon;
-                  const active = isNavActive(item.href);
-                  return (
-                    <li key={item.href}>
-                      <Link
-                        href={item.href}
-                        prefetch={true}
-                        aria-current={active ? "page" : undefined}
-                        aria-label={railCollapsed ? item.label : undefined}
-                        title={railCollapsed ? item.label : undefined}
-                        className={cn(
-                          "min-h-[44px] flex items-center gap-3 rounded-md px-3 py-2.5 text-sm transition-[color,background-color,border-color] duration-200 border-l-4",
-                          active
-                            ? "border-[var(--accent-primary)] bg-[var(--bg-muted)] font-bold text-[var(--text-primary)]"
-                            : "border-transparent font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-muted)] hover:text-[var(--text-primary)]"
-                        )}
-                      >
-                        <Icon className="h-5 w-5 shrink-0" aria-hidden={true} />
-                        {!railCollapsed && (
-                          <span className="flex-1 flex items-center justify-between">
-                            <span>{item.label}</span>
-                            {item.href === "/gym" && workoutActive && (
-                              <span
-                                className="inline-flex items-center gap-1 rounded-full bg-[var(--status-success-bg)] border border-[var(--status-success)] px-1.5 py-0.5 text-[10px] font-mono font-bold text-[var(--status-success)] tabular-nums"
-                                title="Workout active in background"
-                              >
-                                <span
-                                  className="h-1.5 w-1.5 rounded-full bg-[var(--status-success)] animate-pulse"
-                                  aria-hidden="true"
-                                />
-                                {formatClock(elapsedSec)}
-                              </span>
+                              <SidebarWorkoutClockBadge />
                             )}
                           </span>
                         )}
@@ -341,7 +423,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </div>
           </nav>
 
-          <div className="pt-4 border-t border-[var(--border-default)]">
+          <div className="pt-3 border-t border-[var(--border-default)]">
             <button
               type="button"
               onClick={() => setRailCollapsed((c) => !c)}
@@ -351,7 +433,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   ? "Expand navigation sidebar"
                   : "Collapse navigation sidebar"
               }
-              className="w-full min-h-[44px] flex items-center gap-2 rounded-md px-3 py-2 text-xs font-semibold text-[var(--text-secondary)] hover:bg-[var(--bg-muted)] hover:text-[var(--text-primary)]"
+              className="w-full min-h-[44px] flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold text-[var(--text-secondary)] hover:bg-[var(--bg-muted)] hover:text-[var(--text-primary)] transition-colors"
             >
               {railCollapsed ? (
                 <PanelLeftOpen className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -365,146 +447,89 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
         </aside>
 
-        {/* Main Content Landmark with bottom padding for mobile nav clearance */}
+        {/* Main Content Landmark with bottom padding for floating mobile nav clearance */}
         <main
           id="main-content"
           aria-busy={!isReady}
           className={cn(
             "flex-1 w-full max-w-5xl mx-auto px-3 sm:px-4 pt-3.5 sm:pt-5 md:pb-10",
-            showWorkoutOverlay ? "pb-40" : "pb-24"
+            showWorkoutOverlay ? "pb-44" : "pb-28"
           )}
         >
-          {/* Keyed by route so the stagger replays on every navigation */}
-          <div key={pathname} className="page-enter">
-            {children}
-          </div>
+          {children}
         </main>
       </div>
 
       {/* Floating Active Workout Overlay on non-Gym tabs */}
       {showWorkoutOverlay && (
-        <aside
-          aria-label="Active workout in progress"
-          className="fixed bottom-[68px] inset-x-3 md:inset-x-auto md:bottom-5 md:right-5 md:w-[390px] z-40 rounded-xl border border-[var(--accent-primary)] bg-[var(--bg-surface)]/95 backdrop-blur-md p-3 shadow-[var(--shadow-overlay)] animate-sheet-up"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <Link
-              href="/gym"
-              className="flex-1 min-w-0 flex items-center gap-2.5 group rounded focus:outline-none"
-            >
-              <span className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-[var(--accent-primary)] text-white">
-                <Dumbbell className="h-4 w-4" aria-hidden="true" />
-                <span
-                  className="absolute -top-1 -right-1 h-2.5 w-2.5 rounded-full bg-[var(--status-success)] ring-2 ring-[var(--bg-surface)] animate-pulse"
-                  aria-hidden="true"
-                />
-              </span>
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-1.5">
-                  <span className="truncate text-xs sm:text-sm font-extrabold text-[var(--text-primary)] group-hover:text-[var(--accent-primary)] transition-colors">
-                    {workoutName || "Workout Session"}
-                  </span>
-                </div>
-                <div className="flex items-center gap-2 text-[11px] text-[var(--text-secondary)] tabular-nums">
-                  <span className="font-mono font-bold text-[var(--status-success)]">
-                    {formatClock(elapsedSec)}
-                  </span>
-                  <span aria-hidden="true">•</span>
-                  <span>
-                    {completedSetsCount}/{totalSetsCount} sets
-                  </span>
-                  {restRemainingSec > 0 && (
-                    <>
-                      <span aria-hidden="true">•</span>
-                      <span className="inline-flex items-center gap-1 font-mono font-bold text-[var(--accent-primary)]">
-                        <Timer className="h-3 w-3" aria-hidden="true" />
-                        Rest {formatClock(restRemainingSec)}
-                        {!restRunning && " (Paused)"}
-                      </span>
-                    </>
-                  )}
-                </div>
-              </div>
-            </Link>
-
-            <div className="flex items-center gap-1 shrink-0">
-              {restRemainingSec > 0 && (
-                <button
-                  type="button"
-                  onClick={toggleRest}
-                  className="min-h-[36px] rounded-md border border-[var(--border-strong)] bg-[var(--bg-muted)] px-2.5 py-1 text-[11px] font-bold text-[var(--text-primary)] hover:bg-[var(--border-default)] transition-colors"
-                >
-                  {restRunning ? "Pause" : "Resume"}
-                </button>
-              )}
-              <Link
-                href="/gym"
-                className="inline-flex min-h-[36px] items-center gap-1 rounded-md bg-[var(--accent-primary)] px-2.5 py-1 text-xs font-bold text-white hover:bg-[var(--accent-hover)] transition-colors"
-              >
-                <span>Open</span>
-                <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-              </Link>
-              <button
-                type="button"
-                onClick={() => setDismissedOnPath(pathname)}
-                aria-label="Hide workout overlay on this tab (workout keeps running in background)"
-                title="Hide overlay on this tab (keeps running in background)"
-                className="inline-flex h-9 w-9 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--bg-muted)] hover:text-[var(--text-primary)] transition-colors"
-              >
-                <X className="h-4 w-4" aria-hidden="true" />
-              </button>
-            </div>
-          </div>
-        </aside>
+        <FloatingWorkoutOverlay
+          workoutName={workoutName}
+          completedSetsCount={completedSetsCount}
+          totalSetsCount={totalSetsCount}
+          restRunning={restRunning}
+          toggleRest={toggleRest}
+          onDismiss={() => setDismissedOnPath(pathname)}
+        />
       )}
 
       {/* Footer Landmark */}
       <footer className="hidden md:block border-t border-[var(--border-default)] bg-[var(--bg-surface)] px-6 py-3 text-xs text-[var(--text-secondary)]">
         <div className="max-w-5xl mx-auto flex items-center justify-between">
-          <span>CalGym V1 Open-Source PWA (MIT License)</span>
+          <span>CalGym (MIT License)</span>
           <span className="tabular-nums">
-            Fixed Daily Target: {profile.calorie_target_kcal} kcal ({profile.weight_unit.toUpperCase()} / {distUnit.toUpperCase()})
+            Daily Target: {profile.calorie_target_kcal} kcal ({profile.weight_unit.toUpperCase()} / {distUnit.toUpperCase()})
           </span>
         </div>
       </footer>
 
-      {/* Mobile Bottom Navigation Bar (< 768px) with >= 44x44px tap targets and non-color-only active marker */}
+      {/* Mobile Floating Capsule Navigation Bar (< 768px) with animated sliding indicator */}
       <nav
         aria-label="Mobile bottom navigation"
-        className="md:hidden fixed bottom-0 inset-x-0 z-40 border-t border-[var(--border-strong)] bg-[var(--bg-surface)]/95 backdrop-blur-md px-2 py-1"
+        className="md:hidden fixed bottom-[max(0.75rem,env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 w-[calc(100%-1.5rem)] max-w-[420px] z-40 rounded-full p-1.5 floating-nav-dock"
       >
-        <ul className="grid grid-cols-5 gap-1">
-          {NAV_ITEMS.map((item) => {
-            const Icon = item.icon;
-            const active = isNavActive(item.href);
-            return (
-              <li key={item.href}>
-                <Link
-                  href={item.href}
-                  prefetch={true}
-                  aria-current={active ? "page" : undefined}
-                  className={cn(
-                    "min-h-[52px] flex flex-col items-center justify-center rounded-md px-1 py-1 text-[11px] transition-[color,background-color,border-color,transform] duration-200 active:scale-95 border-t-2",
-                    active
-                      ? "border-[var(--accent-primary)] bg-[var(--bg-muted)] font-bold text-[var(--text-primary)]"
-                      : "border-transparent font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                  )}
-                >
-                  <span className="relative">
-                    <Icon className="h-5 w-5 mb-0.5" aria-hidden={true} />
-                    {item.href === "/gym" && workoutActive && (
-                      <span
-                        className="absolute -top-0.5 -right-1.5 h-2 w-2 rounded-full bg-[var(--status-success)] animate-pulse"
-                        aria-hidden="true"
-                      />
+        <div className="relative">
+          <span
+            aria-hidden="true"
+            style={{ "--nav-index": activeNavIndex } as React.CSSProperties}
+            className="floating-nav-pill pointer-events-none absolute top-0 bottom-0 left-0 w-1/5 rounded-full"
+          />
+          <ul className="relative z-10 grid grid-cols-5 items-center">
+            {NAV_ITEMS.map((item) => {
+              const Icon = item.icon;
+              const active = isNavActive(item.href);
+              return (
+                <li key={item.href}>
+                  <Link
+                    href={item.href}
+                    prefetch={true}
+                    onClick={() => handleNavClick(item.href)}
+                    aria-current={active ? "page" : undefined}
+                    className={cn(
+                      "floating-nav-link min-h-[50px] flex flex-col items-center justify-center rounded-full px-1 py-1 text-[10px] leading-tight transition-colors duration-200",
+                      active
+                        ? "font-bold text-white"
+                        : "font-medium text-slate-300 hover:text-white"
                     )}
-                  </span>
-                  <span>{item.label}</span>
-                </Link>
-              </li>
-            );
-          })}
-        </ul>
+                  >
+                    <span className="relative">
+                      <Icon
+                        className="floating-nav-item-icon h-5 w-5 mb-0.5"
+                        aria-hidden={true}
+                      />
+                      {item.href === "/gym" && workoutActive && (
+                        <span
+                          className="absolute -top-0.5 -right-1.5 h-2 w-2 rounded-full bg-[#4ADE80] ring-2 ring-slate-900"
+                          aria-hidden="true"
+                        />
+                      )}
+                    </span>
+                    <span className="truncate max-w-full">{item.label}</span>
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
       </nav>
     </div>
   );

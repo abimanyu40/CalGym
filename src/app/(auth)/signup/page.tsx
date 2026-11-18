@@ -87,7 +87,7 @@ export default function SignupPage() {
       {errorMsg && (
         <div
           role="alert"
-          className="rounded-md border border-[var(--status-danger)] bg-[var(--status-danger-bg)] p-3 text-xs font-medium text-[var(--status-danger)] flex items-start gap-2"
+          className="rounded-2xl border border-[var(--status-danger)] bg-[var(--status-danger-bg)] p-3 text-xs font-medium text-[var(--status-danger)] flex items-start gap-2"
         >
           <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
           <span>{errorMsg}</span>
@@ -151,7 +151,7 @@ export default function SignupPage() {
         Already registered?{" "}
         <Link
           href="/login"
-          className="font-semibold text-[var(--accent-primary)] underline py-2 px-1 inline-block"
+          className="font-semibold text-[var(--accent-text)] underline py-2 px-1 inline-block"
         >
           Sign in to existing account
         </Link>

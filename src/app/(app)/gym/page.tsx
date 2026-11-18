@@ -20,6 +20,7 @@ import {
 import {
   Button,
   Card,
+  ConfirmDialog,
   Input,
   Label,
   ModalDialog,
@@ -48,9 +49,78 @@ import {
   formatClock,
   getLoggedDurationSec,
   useActiveWorkout,
+  useActiveWorkoutClock,
   type DraftExerciseBlock,
   type DraftSetRow,
 } from "@/lib/active-workout";
+
+function RestTimerClockDisplay({
+  restRunning,
+  effectiveRestSec,
+}: {
+  restRunning: boolean;
+  effectiveRestSec: number;
+}) {
+  const { restRemainingSec } = useActiveWorkoutClock();
+  return (
+    <div className="text-xl font-mono font-black text-[var(--text-primary)] tabular-nums">
+      {formatClock(restRemainingSec)}
+      <span className="ml-2 text-xs font-sans font-normal text-[var(--text-secondary)]">
+        {restRunning
+          ? "Running"
+          : restRemainingSec > 0
+            ? "Paused"
+            : `Target ${effectiveRestSec}s`}
+      </span>
+    </div>
+  );
+}
+
+function LiveElapsedClockDisplay() {
+  const { elapsedSec } = useActiveWorkoutClock();
+  return <>{formatClock(elapsedSec)}</>;
+}
+
+function DiscardWorkoutConfirmModal({
+  isOpen,
+  onClose,
+  onConfirm,
+  editingSessionId,
+  workoutName,
+  completedSetsCount,
+  totalSetsCount,
+}: {
+  isOpen: boolean;
+  onClose: () => void;
+  onConfirm: () => void;
+  editingSessionId: string | null;
+  workoutName: string;
+  completedSetsCount: number;
+  totalSetsCount: number;
+}) {
+  const { elapsedSec } = useActiveWorkoutClock();
+  if (!isOpen) return null;
+  return (
+    <ConfirmDialog
+      isOpen={isOpen}
+      onClose={onClose}
+      onConfirm={onConfirm}
+      title={
+        editingSessionId
+          ? "Cancel Editing Logged Session?"
+          : "Discard Active Workout?"
+      }
+      message={
+        editingSessionId
+          ? `Discard your unsaved edits to "${workoutName.trim() || "Workout Session"}"? The original saved log will remain unchanged.`
+          : `Discard "${workoutName.trim() || "Workout Session"}" (${completedSetsCount}/${totalSetsCount} sets, ${formatClock(elapsedSec)}) and stop the workout timer?`
+      }
+      confirmLabel={editingSessionId ? "Cancel Edit" : "Discard Workout"}
+      cancelLabel="Keep Workout"
+      tone="danger"
+    />
+  );
+}
 
 const MUSCLE_GROUPS: MuscleGroup[] = [
   "Chest",
@@ -82,7 +152,7 @@ export default function GymPage() {
   const distUnit = getPairedDistanceUnit(weightUnit);
 
   const [activeTab, setActiveTab] = useState<
-    "logger" | "templates" | "catalog"
+    "logger" | "logs" | "templates" | "catalog"
   >("logger");
 
   // Active workout draft + timers live in a shared provider so they survive
@@ -101,9 +171,8 @@ export default function GymPage() {
     setBlocks,
     startWorkout,
     endWorkout,
-    elapsedSec,
-    restRemainingSec,
     restRunning,
+    restHasRemaining,
     startRest: startRestCountdown,
     toggleRest,
     adjustRest,
@@ -123,6 +192,17 @@ export default function GymPage() {
     useState(false);
   const [isTemplateModalOpen, setIsTemplateModalOpen] = useState(false);
   const [isSaveConfirmModalOpen, setIsSaveConfirmModalOpen] = useState(false);
+  const [isDiscardConfirmModalOpen, setIsDiscardConfirmModalOpen] =
+    useState(false);
+  const [pendingDeleteSessionId, setPendingDeleteSessionId] = useState<
+    string | null
+  >(null);
+  const [pendingReplaceConfirm, setPendingReplaceConfirm] = useState<{
+    title: string;
+    message: string;
+    confirmLabel: string;
+    onConfirm: () => void;
+  } | null>(null);
   const [isSavingSession, setIsSavingSession] = useState(false);
 
   // Catalog filter state
@@ -137,20 +217,20 @@ export default function GymPage() {
   const [customExEquipment, setCustomExEquipment] = useState("Dumbbell");
   const [customExType, setCustomExType] = useState<TrackingType>("strength");
 
-  // New Template form state
+  // New Template form state (string inputs so mobile backspacing never snaps mid-edit)
   const [newTplName, setNewTplName] = useState("");
   const [newTplItems, setNewTplItems] = useState<
     Array<{
       exercise_id: string;
-      target_sets: number;
-      target_reps: number;
+      target_sets: string;
+      target_reps: string;
       rest_sec: number;
     }>
   >([
     {
       exercise_id: "10000000-0000-4000-8000-000000000001",
-      target_sets: 3,
-      target_reps: 8,
+      target_sets: "3",
+      target_reps: "8",
       rest_sec: 90,
     },
   ]);
@@ -258,20 +338,10 @@ export default function GymPage() {
     applyCustomRestSeconds(next, true);
   };
 
-  const loadTemplateIntoLogger = (
-    templateId: string,
-    switchTab: boolean = true
+  const applyTemplateIntoLogger = (
+    tpl: (typeof templates)[number],
+    switchTab: boolean
   ) => {
-    const tpl = templates.find((t) => t.id === templateId);
-    if (!tpl) return;
-    if (
-      workoutActive &&
-      blocks.length > 0 &&
-      !window.confirm(`Replace your current workout with "${tpl.name}"?`)
-    ) {
-      return;
-    }
-
     const nextBlocks: DraftExerciseBlock[] = tpl.exercises.map((te) => {
       const ex = exerciseMap.get(te.exercise_id);
       const isCardio = ex?.tracking_type === "cardio";
@@ -310,17 +380,25 @@ export default function GymPage() {
     }
   };
 
-  const loadExistingSessionForEdit = (sessionId: string) => {
-    const sess = workoutSessions.find((s) => s.id === sessionId);
-    if (!sess) return;
-    if (
-      workoutActive &&
-      blocks.length > 0 &&
-      !window.confirm(`Discard your current workout and edit "${sess.name}"?`)
-    ) {
+  const loadTemplateIntoLogger = (
+    templateId: string,
+    switchTab: boolean = true
+  ) => {
+    const tpl = templates.find((t) => t.id === templateId);
+    if (!tpl) return;
+    if (workoutActive && blocks.length > 0) {
+      setPendingReplaceConfirm({
+        title: "Replace Active Workout?",
+        message: `Replace your current workout with "${tpl.name}"? Unsaved sets will be lost.`,
+        confirmLabel: "Replace Workout",
+        onConfirm: () => applyTemplateIntoLogger(tpl, switchTab),
+      });
       return;
     }
+    applyTemplateIntoLogger(tpl, switchTab);
+  };
 
+  const applySessionForEdit = (sess: (typeof workoutSessions)[number]) => {
     const grouped = new Map<string, DraftSetRow[]>();
     for (const s of sess.sets) {
       const wDisp =
@@ -346,6 +424,7 @@ export default function GymPage() {
         distance_input: dDisp,
         completed: s.completed,
         rest_sec: profile.default_rest_sec,
+        created_at: s.created_at,
       };
 
       const existing = grouped.get(s.exercise_id) ?? [];
@@ -374,6 +453,21 @@ export default function GymPage() {
       blocks: nextBlocks,
     });
     setActiveTab("logger");
+  };
+
+  const loadExistingSessionForEdit = (sessionId: string) => {
+    const sess = workoutSessions.find((s) => s.id === sessionId);
+    if (!sess) return;
+    if (workoutActive && blocks.length > 0) {
+      setPendingReplaceConfirm({
+        title: "Discard Current Workout?",
+        message: `Discard your current active workout and edit "${sess.name}"?`,
+        confirmLabel: "Discard & Edit Session",
+        onConfirm: () => applySessionForEdit(sess),
+      });
+      return;
+    }
+    applySessionForEdit(sess);
   };
 
   const addExerciseToWorkout = (exerciseId: string) => {
@@ -573,6 +667,7 @@ export default function GymPage() {
           duration_min: number | null;
           distance_km: number | null;
           completed: boolean;
+          created_at?: string;
         }>;
       }
     | { ok: false; error: string } => {
@@ -585,6 +680,7 @@ export default function GymPage() {
       duration_min: number | null;
       distance_km: number | null;
       completed: boolean;
+      created_at?: string;
     }> = [];
 
     for (const block of blocks) {
@@ -617,6 +713,7 @@ export default function GymPage() {
             duration_min: null,
             distance_km: null,
             completed: true,
+            created_at: s.created_at,
           });
         } else {
           const durationMin = Number(s.duration_input) || 0;
@@ -643,6 +740,7 @@ export default function GymPage() {
             duration_min: durationMin > 0 ? durationMin : null,
             distance_km: distanceKm > 0 ? distanceKm : null,
             completed: true,
+            created_at: s.created_at,
           });
         }
       }
@@ -746,7 +844,18 @@ export default function GymPage() {
 
     await createTemplate({
       name: newTplName,
-      exercises: newTplItems,
+      exercises: newTplItems.map((item) => ({
+        exercise_id: item.exercise_id,
+        target_sets: Math.min(
+          20,
+          Math.max(1, Math.round(Number(item.target_sets) || 3))
+        ),
+        target_reps: Math.min(
+          200,
+          Math.max(1, Math.round(Number(item.target_reps) || 10))
+        ),
+        rest_sec: item.rest_sec,
+      })),
     });
 
     setNewTplName("");
@@ -766,8 +875,6 @@ export default function GymPage() {
       ex.equipment.toLowerCase().includes(catalogSearch.trim().toLowerCase());
     return matchesGroup && matchesSearch;
   });
-
-  const formatTimer = formatClock;
 
   const formatLatestExerciseSpec = (
     ex: (typeof exercises)[number],
@@ -805,64 +912,71 @@ export default function GymPage() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 border-b border-[var(--border-default)] pb-3 sm:pb-4">
         <div>
           <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-[var(--text-primary)]">
-            Gym & Workout Logbook
+            Gym
           </h1>
           <p className="hidden sm:block text-xs sm:text-sm text-[var(--text-secondary)]">
-            Full-precision {weightUnit}/{distUnit} storage with Epley 1RM and strength PR tracking.
+            Track strength sets, cardio intervals, rest timers, and personal records ({weightUnit}/{distUnit}).
           </p>
         </div>
 
-        <div
-          role="tablist"
-          aria-label="Gym tracker sections"
-          className="grid grid-cols-3 gap-1.5 rounded-md border border-[var(--border-strong)] bg-[var(--bg-muted)] p-1"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === "logger"}
-            onClick={() => setActiveTab("logger")}
-            className={`min-h-[44px] rounded px-3 py-1.5 text-xs font-bold transition-colors ${
-              activeTab === "logger"
-                ? "bg-[var(--accent-primary)] text-white"
-                : "text-[var(--text-primary)] hover:bg-[var(--bg-surface)]"
-            }`}
-          >
-            Live Logger
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === "templates"}
-            onClick={() => setActiveTab("templates")}
-            className={`min-h-[44px] rounded px-3 py-1.5 text-xs font-bold transition-colors ${
-              activeTab === "templates"
-                ? "bg-[var(--accent-primary)] text-white"
-                : "text-[var(--text-primary)] hover:bg-[var(--bg-surface)]"
-            }`}
-          >
-            Templates ({templates.length})
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === "catalog"}
-            onClick={() => setActiveTab("catalog")}
-            className={`min-h-[44px] rounded px-3 py-1.5 text-xs font-bold transition-colors ${
-              activeTab === "catalog"
-                ? "bg-[var(--accent-primary)] text-white"
-                : "text-[var(--text-primary)] hover:bg-[var(--bg-surface)]"
-            }`}
-          >
-            Exercises ({exercises.length})
-          </button>
-        </div>
+        {(() => {
+          const gymTabs = [
+            { id: "logger", label: "Live Logger" },
+            { id: "logs", label: `Past Logs (${workoutSessions.length})` },
+            { id: "templates", label: `Templates (${templates.length})` },
+            { id: "catalog", label: `Exercises (${exercises.length})` },
+          ] as const;
+          const activeTabIndex = Math.max(
+            0,
+            gymTabs.findIndex((t) => t.id === activeTab)
+          );
+          return (
+            <div className="rounded-2xl sm:rounded-full border border-[var(--border-strong)] bg-[var(--bg-muted)] p-1">
+              <div
+                role="tablist"
+                aria-label="Gym tracker sections"
+                className="relative grid grid-cols-2 grid-rows-2 sm:grid-cols-4 sm:grid-rows-1"
+              >
+                <span
+                  aria-hidden="true"
+                  style={
+                    {
+                      "--tab-x": `${(activeTabIndex % 2) * 100}%`,
+                      "--tab-y": `${Math.floor(activeTabIndex / 2) * 100}%`,
+                      "--tab-x-sm": `${activeTabIndex * 100}%`,
+                    } as React.CSSProperties
+                  }
+                  className="segmented-pill-4 pointer-events-none absolute top-0 left-0 w-1/2 h-1/2 sm:w-1/4 sm:h-full rounded-xl sm:rounded-full bg-[var(--accent-primary)]"
+                />
+                {gymTabs.map((tab) => {
+                  const selected = activeTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={selected}
+                      onClick={() => setActiveTab(tab.id)}
+                      className={`relative z-10 min-h-[44px] rounded-xl sm:rounded-full px-3 py-1.5 text-xs font-bold transition-colors duration-200 ${
+                        selected
+                          ? "text-white"
+                          : "text-[var(--text-primary)] hover:text-[var(--accent-text)]"
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })()}
       </div>
 
       {feedback && (
         <div
           role={feedback.tone === "error" ? "alert" : "status"}
-          className={`animate-banner-in rounded-md border p-3 text-xs sm:text-sm font-medium flex items-center justify-between gap-3 ${
+          className={`rounded-2xl border p-3 text-xs sm:text-sm font-medium flex items-center justify-between gap-3 ${
             feedback.tone === "error"
               ? "border-[var(--status-danger)] bg-[var(--status-danger-bg)] text-[var(--status-danger)]"
               : "border-[var(--status-success)] bg-[var(--status-success-bg)] text-[var(--status-success)]"
@@ -879,7 +993,7 @@ export default function GymPage() {
           <button
             type="button"
             onClick={() => setFeedback(null)}
-            className="text-xs underline font-semibold px-2 py-1"
+            className="ui-btn rounded-full px-3 py-1 text-xs font-semibold hover:bg-[var(--bg-surface)]/40 shrink-0"
           >
             Dismiss
           </button>
@@ -888,7 +1002,7 @@ export default function GymPage() {
 
       {/* Built-in Rest Timer Control Bar (Always accessible with Pause button and customizable rest time) */}
       <Card
-        className={`p-3 sm:p-4 transition-colors duration-200 ${
+        className={`p-3.5 sm:p-4 transition-colors duration-200 ${
           restRunning
             ? "border-[var(--accent-primary)] bg-[var(--bg-muted)]"
             : "border-[var(--border-strong)] bg-[var(--bg-muted)]"
@@ -896,23 +1010,17 @@ export default function GymPage() {
       >
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="h-10 w-10 rounded-md bg-[var(--accent-primary)] text-white flex items-center justify-center shrink-0">
+            <div className="h-10 w-10 rounded-full bg-[var(--accent-primary)] text-white flex items-center justify-center shrink-0">
               <Timer className="h-5 w-5" aria-hidden="true" />
             </div>
             <div>
               <div className="text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)]">
                 Rest Timer
               </div>
-              <div className="text-xl font-mono font-black text-[var(--text-primary)] tabular-nums">
-                {formatTimer(restRemainingSec)}
-                <span className="ml-2 text-xs font-sans font-normal text-[var(--text-secondary)]">
-                  {restRunning
-                    ? "Running"
-                    : restRemainingSec > 0
-                      ? "Paused"
-                      : `Target ${effectiveRestSec}s`}
-                </span>
-              </div>
+              <RestTimerClockDisplay
+                restRunning={restRunning}
+                effectiveRestSec={effectiveRestSec}
+              />
             </div>
           </div>
 
@@ -920,7 +1028,7 @@ export default function GymPage() {
             <div
               role="group"
               aria-label="Rest duration presets"
-              className="flex items-center gap-1 rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] p-1"
+              className="flex flex-wrap items-center gap-1 rounded-2xl sm:rounded-full border border-[var(--border-default)] bg-[var(--bg-surface)] p-1"
             >
               {[60, 90, 120, 180].map((presetSec) => {
                 const isSelected = effectiveRestSec === presetSec;
@@ -929,7 +1037,7 @@ export default function GymPage() {
                     key={presetSec}
                     type="button"
                     onClick={() => applyCustomRestSeconds(presetSec, true)}
-                    className={`rounded px-2.5 py-1.5 text-xs font-bold transition-colors ${
+                    className={`ui-btn min-h-[36px] rounded-full px-3 py-1.5 text-xs font-bold ${
                       isSelected
                         ? "bg-[var(--accent-primary)] text-white"
                         : "text-[var(--text-secondary)] hover:bg-[var(--bg-muted)] hover:text-[var(--text-primary)]"
@@ -940,7 +1048,7 @@ export default function GymPage() {
                 );
               })}
               <div className="flex items-center gap-1.5 pl-1.5 border-l border-[var(--border-default)]">
-                <div className="inline-flex items-stretch rounded-md border border-[var(--border-strong)] bg-[var(--bg-muted)] overflow-hidden focus-within:ring-2 focus-within:ring-[var(--focus-ring)]">
+                <div className="inline-flex items-stretch rounded-full border border-[var(--border-strong)] bg-[var(--bg-muted)] overflow-hidden focus-within:ring-2 focus-within:ring-[var(--focus-ring)]">
                   <input
                     type="number"
                     min={15}
@@ -949,12 +1057,7 @@ export default function GymPage() {
                     aria-label="Custom rest duration in seconds"
                     value={customRestDraft ?? String(profile.default_rest_sec)}
                     onChange={(e) => {
-                      const val = e.target.value;
-                      setCustomRestDraft(val);
-                      const parsed = Number(val);
-                      if (val.trim() !== "" && Number.isFinite(parsed) && parsed >= 15) {
-                        applyCustomRestSeconds(parsed, false);
-                      }
+                      setCustomRestDraft(e.target.value);
                     }}
                     onBlur={() => {
                       if (customRestDraft !== null) {
@@ -1004,7 +1107,7 @@ export default function GymPage() {
               </div>
             </div>
 
-            {restRemainingSec > 0 ? (
+            {restHasRemaining ? (
               <>
                 <Button
                   variant="secondary"
@@ -1063,31 +1166,53 @@ export default function GymPage() {
       {/* TAB 1: LIVE WORKOUT LOGGER */}
       {activeTab === "logger" && (
         <div className="space-y-4 sm:space-y-5">
-          <Card className="space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+          <Card className="space-y-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Label htmlFor="workout-session-name" className="mb-0">
+                  Session Title
+                </Label>
+                {editingSessionId ? (
+                  <StatusTag tone="warning">Editing Logged Session</StatusTag>
+                ) : workoutActive ? (
+                  <StatusTag tone="success">Active</StatusTag>
+                ) : (
+                  <StatusTag tone="neutral">Not started</StatusTag>
+                )}
+              </div>
+
+              {!workoutActive ? (
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={() => {
+                    setDurationMinDraft(null);
+                    startWorkout({
+                      workoutName: workoutName.trim() || "Workout Session",
+                      blocks,
+                    });
+                  }}
+                >
+                  <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Start Workout</span>
+                </Button>
+              ) : (
+                <Button
+                  variant="danger-ghost"
+                  size="sm"
+                  onClick={() => setIsDiscardConfirmModalOpen(true)}
+                  className="text-[var(--status-danger)]"
+                >
+                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>
+                    {editingSessionId ? "Cancel Edit" : "Discard Workout"}
+                  </span>
+                </Button>
+              )}
+            </div>
+
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex-1 min-w-[200px]">
-                <div className="flex items-center gap-2 mb-1.5">
-                  <Label htmlFor="workout-session-name" className="mb-0">
-                    Session Title
-                  </Label>
-                  {editingSessionId ? (
-                    <span className="inline-flex items-center rounded-full bg-[var(--status-warning-bg)] border border-[var(--status-warning)] px-2 py-0.5 text-[11px] font-bold text-[var(--status-warning)]">
-                      Editing Logged Session
-                    </span>
-                  ) : workoutActive ? (
-                    <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--status-success-bg)] border border-[var(--status-success)] px-2 py-0.5 text-[11px] font-bold text-[var(--status-success)]">
-                      <span
-                        className="h-2 w-2 rounded-full bg-[var(--status-success)] animate-pulse"
-                        aria-hidden="true"
-                      />
-                      <span>Active</span>
-                    </span>
-                  ) : (
-                    <span className="inline-flex items-center rounded-full bg-[var(--bg-muted)] border border-[var(--border-default)] px-2 py-0.5 text-[11px] font-semibold text-[var(--text-secondary)]">
-                      Not started
-                    </span>
-                  )}
-                </div>
                 <Input
                   id="workout-session-name"
                   value={workoutName}
@@ -1096,7 +1221,7 @@ export default function GymPage() {
                 />
               </div>
 
-              <div className="grid grid-cols-2 sm:flex sm:items-center gap-3 sm:gap-5 rounded-md border border-[var(--border-default)] bg-[var(--bg-muted)] px-3.5 py-2.5 tabular-nums">
+              <div className="grid grid-cols-2 sm:flex sm:items-center gap-3 sm:gap-5 rounded-2xl border border-[var(--border-default)] bg-[var(--bg-muted)] px-3.5 py-2.5 tabular-nums">
                 <div>
                   {editingSessionId ? (
                     <>
@@ -1154,7 +1279,7 @@ export default function GymPage() {
                         Duration
                       </div>
                       <div className="text-lg sm:text-xl font-mono font-black text-[var(--text-primary)]">
-                        {workoutActive ? formatClock(elapsedSec) : "00:00"}
+                        {workoutActive ? <LiveElapsedClockDisplay /> : "00:00"}
                       </div>
                     </>
                   )}
@@ -1174,70 +1299,6 @@ export default function GymPage() {
                 </div>
               </div>
             </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[var(--border-default)]">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-xs font-semibold text-[var(--text-secondary)] mr-1">
-                  Start routine:
-                </span>
-                {templates.map((tpl) => (
-                  <Button
-                    key={tpl.id}
-                    variant={activeTemplateId === tpl.id && workoutActive ? "primary" : "outline"}
-                    size="sm"
-                    onClick={() => loadTemplateIntoLogger(tpl.id, false)}
-                  >
-                    <span>{tpl.name}</span>
-                  </Button>
-                ))}
-              </div>
-
-              <div className="flex items-center gap-2">
-                {!workoutActive ? (
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    onClick={() => {
-                      setDurationMinDraft(null);
-                      startWorkout({
-                        workoutName: workoutName.trim() || "Workout Session",
-                        blocks,
-                      });
-                    }}
-                  >
-                    <Play className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Start Workout</span>
-                  </Button>
-                ) : (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => {
-                      if (
-                        blocks.length === 0 ||
-                        window.confirm(
-                          editingSessionId
-                            ? "Discard your unsaved changes to this logged session?"
-                            : "Discard this active workout session and stop the timer?"
-                        )
-                      ) {
-                        setDurationMinDraft(null);
-                        setIsSaveConfirmModalOpen(false);
-                        endWorkout();
-                      }
-                    }}
-                  >
-                    <Trash2
-                      className="h-3.5 w-3.5 text-[var(--status-danger)]"
-                      aria-hidden="true"
-                    />
-                    <span className="text-[var(--status-danger)]">
-                      {editingSessionId ? "Cancel Edit" : "Discard Workout"}
-                    </span>
-                  </Button>
-                )}
-              </div>
-            </div>
           </Card>
 
           {blocks.length === 0 ? (
@@ -1254,8 +1315,8 @@ export default function GymPage() {
                 </h2>
                 <p className="text-xs text-[var(--text-secondary)] mt-1">
                   {workoutActive
-                    ? "Add your first strength or cardio exercise below, or pick a template above."
-                    : "Start an empty workout, launch a routine template above, or add an exercise to begin tracking time."}
+                    ? "Add your first strength or cardio exercise below, or launch a routine from the Templates tab."
+                    : "Start an empty workout, add an exercise below, or launch a routine from the Templates tab."}
                 </p>
               </div>
               <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
@@ -1293,7 +1354,7 @@ export default function GymPage() {
                 const lastSpec = formatLatestExerciseSpec(ex, lastSummary);
 
                 return (
-                  <Card key={`${ex.id}-${bIdx}`} className="space-y-3 animate-item-in">
+                  <Card key={`${ex.id}-${bIdx}`} className="space-y-3">
                     <div className="flex flex-wrap items-start justify-between gap-2 border-b border-[var(--border-default)] pb-3">
                       <div>
                         <div className="flex items-center gap-2 flex-wrap">
@@ -1353,7 +1414,7 @@ export default function GymPage() {
                         return (
                           <div
                             key={s.id}
-                            className={`grid grid-cols-12 items-end gap-2 rounded-md border p-2.5 transition-colors duration-200 ${
+                            className={`grid grid-cols-12 items-end gap-2 rounded-2xl border p-3 transition-colors duration-200 ${
                               s.completed
                                 ? "border-[var(--status-success)] bg-[var(--status-success-bg)]/30"
                                 : "border-[var(--border-default)] bg-[var(--bg-muted)]"
@@ -1364,7 +1425,7 @@ export default function GymPage() {
                                 SET
                               </span>
                               <span
-                                className={`inline-flex h-11 w-full items-center justify-center rounded border font-mono text-sm font-bold tabular-nums transition-colors duration-200 ${
+                                className={`inline-flex h-11 w-full items-center justify-center rounded-xl border font-mono text-sm font-bold tabular-nums transition-colors duration-200 ${
                                   s.completed
                                     ? "border-[var(--status-success)] bg-[var(--status-success-bg)] text-[var(--status-success)]"
                                     : "border-[var(--border-default)] bg-[var(--bg-surface)] text-[var(--text-primary)]"
@@ -1376,7 +1437,7 @@ export default function GymPage() {
 
                             {!isCardio ? (
                               <>
-                                <div className="col-span-4 sm:col-span-3">
+                                <div className="col-span-5 sm:col-span-3">
                                   <Label
                                     htmlFor={`weight-${bIdx}-${sIdx}`}
                                     className="text-[11px] mb-1"
@@ -1397,7 +1458,7 @@ export default function GymPage() {
                                   />
                                 </div>
 
-                                <div className="col-span-3 sm:col-span-3">
+                                <div className="col-span-5 sm:col-span-3">
                                   <Label
                                     htmlFor={`reps-${bIdx}-${sIdx}`}
                                     className="text-[11px] mb-1"
@@ -1429,7 +1490,7 @@ export default function GymPage() {
                               </>
                             ) : (
                               <>
-                                <div className="col-span-4 sm:col-span-4">
+                                <div className="col-span-5 sm:col-span-4">
                                   <Label
                                     htmlFor={`dur-${bIdx}-${sIdx}`}
                                     className="text-[11px] mb-1"
@@ -1450,7 +1511,7 @@ export default function GymPage() {
                                   />
                                 </div>
 
-                                <div className="col-span-3 sm:col-span-4">
+                                <div className="col-span-5 sm:col-span-4">
                                   <Label
                                     htmlFor={`dist-${bIdx}-${sIdx}`}
                                     className="text-[11px] mb-1"
@@ -1473,39 +1534,49 @@ export default function GymPage() {
                               </>
                             )}
 
-                            <div className="col-span-3 sm:col-span-3 flex items-center justify-end gap-1.5">
-                              <Button
-                                variant={s.completed ? "primary" : "secondary"}
-                                size="sm"
-                                onClick={() =>
-                                  updateSetField(bIdx, sIdx, {
-                                    completed: !s.completed,
-                                  })
-                                }
-                                aria-pressed={s.completed}
-                                aria-label={
-                                  s.completed
-                                    ? `${ex.name} set ${s.set_number} logged (click to undo)`
-                                    : `Mark ${ex.name} set ${s.set_number} done`
-                                }
-                              >
-                                <Check className="h-4 w-4" aria-hidden="true" />
-                                <span className="hidden sm:inline">
-                                  {s.completed ? "Logged" : "Done"}
+                            <div className="col-span-12 sm:col-span-3 flex items-center justify-between sm:justify-end gap-1.5 pt-1 sm:pt-0 border-t border-[var(--border-default)] sm:border-t-0">
+                              {!isCardio ? (
+                                <span className="sm:hidden text-[11px] font-mono text-[var(--text-secondary)] tabular-nums">
+                                  Est. 1RM:{" "}
+                                  <strong className="text-[var(--text-primary)]">
+                                    {formatDisplayNumber(
+                                      formatWeightValue(est1RmKg, weightUnit)
+                                    )}{" "}
+                                    {weightUnit}
+                                  </strong>
                                 </span>
-                              </Button>
+                              ) : (
+                                <span className="sm:hidden" />
+                              )}
+                              <div className="flex items-center gap-1.5">
+                                <Button
+                                  variant={s.completed ? "primary" : "secondary"}
+                                  size="sm"
+                                  onClick={() =>
+                                    updateSetField(bIdx, sIdx, {
+                                      completed: !s.completed,
+                                    })
+                                  }
+                                  aria-pressed={s.completed}
+                                  aria-label={
+                                    s.completed
+                                      ? `${ex.name} set ${s.set_number} logged (click to undo)`
+                                      : `Mark ${ex.name} set ${s.set_number} done`
+                                  }
+                                >
+                                  <Check className="h-4 w-4" aria-hidden="true" />
+                                  <span>{s.completed ? "Logged" : "Done"}</span>
+                                </Button>
 
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => removeSetFromBlock(bIdx, sIdx)}
-                                aria-label={`Delete ${ex.name} set ${s.set_number}`}
-                              >
-                                <Trash2
-                                  className="h-4 w-4 text-[var(--status-danger)]"
-                                  aria-hidden="true"
-                                />
-                              </Button>
+                                <Button
+                                  variant="danger-ghost"
+                                  size="icon"
+                                  onClick={() => removeSetFromBlock(bIdx, sIdx)}
+                                  aria-label={`Delete ${ex.name} set ${s.set_number}`}
+                                >
+                                  <Trash2 className="h-4 w-4" aria-hidden="true" />
+                                </Button>
+                              </div>
                             </div>
                           </div>
                         );
@@ -1517,7 +1588,7 @@ export default function GymPage() {
             </div>
           )}
 
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+          <div className="grid grid-cols-1 sm:flex sm:items-center sm:justify-between gap-3 pt-2">
             <Button
               variant="secondary"
               onClick={() => setIsAddExerciseModalOpen(true)}
@@ -1541,31 +1612,64 @@ export default function GymPage() {
             </Button>
           </div>
 
-          {/* Recent Logged Sessions List (Allows inspecting PRs and re-saving/editing without drift) */}
-          {workoutSessions.length > 0 && (
-            <Card className="space-y-3 mt-6">
-              <h2 className="text-base font-bold text-[var(--text-primary)]">
-                Recent Completed Sessions
+        </div>
+      )}
+
+      {/* TAB 2: PAST WORKOUT LOGS */}
+      {activeTab === "logs" && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-lg font-bold text-[var(--text-primary)]">
+                Past Workout Logs ({workoutSessions.length})
               </h2>
+              <p className="hidden sm:block text-xs text-[var(--text-secondary)]">
+                Inspect completed sessions, review strength PRs, edit sets/duration, or delete logs.
+              </p>
+            </div>
+          </div>
+
+          {workoutSessions.length === 0 ? (
+            <Card className="border-dashed text-center py-8 space-y-2">
+              <Dumbbell
+                className="h-8 w-8 mx-auto text-[var(--text-secondary)]"
+                aria-hidden="true"
+              />
+              <h3 className="text-sm font-bold text-[var(--text-primary)]">
+                No workout logs recorded yet
+              </h3>
+              <p className="text-xs text-[var(--text-secondary)] max-w-sm mx-auto">
+                Complete and save a session in Live Logger to view your past workout logs here.
+              </p>
+            </Card>
+          ) : (
+            <Card className="p-0 sm:p-0 overflow-hidden">
               <ul className="divide-y divide-[var(--border-default)]">
-                {workoutSessions.slice(0, 5).map((sess) => {
+                {workoutSessions.map((sess) => {
                   const prSets = sess.sets.filter((s) => s.is_pr);
                   const durLabel = formatSessionDuration(
                     sess.started_at,
                     sess.ended_at
                   );
+                  const sessionExerciseNames = Array.from(
+                    new Set(
+                      sess.sets
+                        .map((s) => exerciseMap.get(s.exercise_id)?.name)
+                        .filter((n): n is string => Boolean(n))
+                    )
+                  );
                   return (
                     <li
                       key={sess.id}
-                      className="py-3 flex flex-wrap items-center justify-between gap-3"
+                      className="p-3.5 sm:p-4 flex flex-wrap items-center justify-between gap-3"
                     >
-                      <div>
+                      <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="text-sm font-bold text-[var(--text-primary)]">
                             {sess.name}
                           </span>
                           <span className="text-xs text-[var(--text-secondary)] tabular-nums">
-                            ({sess.sets.length} sets{durLabel ? ` • ${durLabel}` : ""})
+                            ({sess.sets.length} sets{durLabel ? ` | ${durLabel}` : ""})
                           </span>
                           {prSets.length > 0 && (
                             <StatusTag tone="success">
@@ -1574,6 +1678,11 @@ export default function GymPage() {
                             </StatusTag>
                           )}
                         </div>
+                        {sessionExerciseNames.length > 0 && (
+                          <p className="text-xs text-[var(--text-secondary)] truncate mt-0.5">
+                            {sessionExerciseNames.join(", ")}
+                          </p>
+                        )}
                         <p className="text-xs text-[var(--text-secondary)] font-mono mt-0.5">
                           {new Date(sess.started_at).toLocaleString(undefined, {
                             timeZone: profile.timezone,
@@ -1590,15 +1699,12 @@ export default function GymPage() {
                           <span>Edit Session</span>
                         </Button>
                         <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => deleteWorkoutSession(sess.id)}
+                          variant="danger-ghost"
+                          size="icon"
+                          onClick={() => setPendingDeleteSessionId(sess.id)}
                           aria-label={`Delete workout session ${sess.name}`}
                         >
-                          <Trash2
-                            className="h-4 w-4 text-[var(--status-danger)]"
-                            aria-hidden="true"
-                          />
+                          <Trash2 className="h-4 w-4" aria-hidden="true" />
                         </Button>
                       </div>
                     </li>
@@ -1610,7 +1716,7 @@ export default function GymPage() {
         </div>
       )}
 
-      {/* TAB 2: WORKOUT TEMPLATES */}
+      {/* TAB 3: WORKOUT TEMPLATES */}
       {activeTab === "templates" && (
         <div className="space-y-4">
           <div className="flex items-center justify-between">
@@ -1632,63 +1738,75 @@ export default function GymPage() {
             </Button>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {templates.map((tpl) => (
-              <Card
-                key={tpl.id}
-                className="space-y-3 flex flex-col justify-between"
-              >
-                <div className="space-y-2">
-                  <div className="flex items-start justify-between gap-2">
-                    <h3 className="text-base font-bold text-[var(--text-primary)]">
-                      {tpl.name}
-                    </h3>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => deleteTemplate(tpl.id)}
-                      aria-label={`Delete template ${tpl.name}`}
-                    >
-                      <Trash2
-                        className="h-4 w-4 text-[var(--status-danger)]"
-                        aria-hidden="true"
-                      />
-                    </Button>
+          {templates.length === 0 ? (
+            <Card className="border-dashed text-center py-8 space-y-2">
+              <Dumbbell
+                className="h-8 w-8 mx-auto text-[var(--text-secondary)]"
+                aria-hidden="true"
+              />
+              <h3 className="text-sm font-bold text-[var(--text-primary)]">
+                No workout templates yet
+              </h3>
+              <p className="text-xs text-[var(--text-secondary)] max-w-sm mx-auto">
+                Create a custom split above to launch reusable routines into the Live Logger.
+              </p>
+            </Card>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {templates.map((tpl) => (
+                <Card
+                  key={tpl.id}
+                  className="space-y-3 flex flex-col justify-between"
+                >
+                  <div className="space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <h3 className="text-base font-bold text-[var(--text-primary)]">
+                        {tpl.name}
+                      </h3>
+                      <Button
+                        variant="danger-ghost"
+                        size="icon"
+                        onClick={() => void deleteTemplate(tpl.id)}
+                        aria-label={`Delete template ${tpl.name}`}
+                      >
+                        <Trash2 className="h-4 w-4" aria-hidden="true" />
+                      </Button>
+                    </div>
+
+                    <ul className="space-y-1 text-xs text-[var(--text-secondary)]">
+                      {tpl.exercises.map((te) => {
+                        const ex = exerciseMap.get(te.exercise_id);
+                        return (
+                          <li
+                            key={te.id}
+                            className="flex items-center justify-between py-1 border-b border-[var(--border-default)] last:border-none"
+                          >
+                            <span className="font-medium text-[var(--text-primary)]">
+                              {ex?.name ?? "Exercise"}
+                            </span>
+                            <span className="font-mono tabular-nums">
+                              {ex?.tracking_type === "cardio"
+                                ? "Cardio block"
+                                : `${te.target_sets} x ${te.target_reps} (${te.rest_sec}s rest)`}
+                            </span>
+                          </li>
+                        );
+                      })}
+                    </ul>
                   </div>
 
-                  <ul className="space-y-1 text-xs text-[var(--text-secondary)]">
-                    {tpl.exercises.map((te) => {
-                      const ex = exerciseMap.get(te.exercise_id);
-                      return (
-                        <li
-                          key={te.id}
-                          className="flex items-center justify-between py-1 border-b border-[var(--border-default)] last:border-none"
-                        >
-                          <span className="font-medium text-[var(--text-primary)]">
-                            {ex?.name ?? "Exercise"}
-                          </span>
-                          <span className="font-mono tabular-nums">
-                            {ex?.tracking_type === "cardio"
-                              ? "Cardio block"
-                              : `${te.target_sets} x ${te.target_reps} (${te.rest_sec}s rest)`}
-                          </span>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </div>
-
-                <Button
-                  variant="primary"
-                  className="w-full mt-3"
-                  onClick={() => loadTemplateIntoLogger(tpl.id, true)}
-                >
-                  <Play className="h-4 w-4" aria-hidden="true" />
-                  <span>Start Routine in Logger</span>
-                </Button>
-              </Card>
-            ))}
-          </div>
+                  <Button
+                    variant="primary"
+                    className="w-full mt-3"
+                    onClick={() => loadTemplateIntoLogger(tpl.id, true)}
+                  >
+                    <Play className="h-4 w-4" aria-hidden="true" />
+                    <span>Start Routine in Logger</span>
+                  </Button>
+                </Card>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -1777,7 +1895,7 @@ export default function GymPage() {
                     </span>
                   </p>
                   {lastSpec && (
-                    <p className="text-[11px] font-mono text-[var(--accent-primary)] mt-1 tabular-nums">
+                    <p className="text-[11px] font-mono text-[var(--accent-text)] mt-1 tabular-nums">
                       Last: {lastSpec}
                     </p>
                   )}
@@ -1798,8 +1916,8 @@ export default function GymPage() {
 
                   {ex.is_custom && (
                     <Button
-                      variant="ghost"
-                      size="sm"
+                      variant="danger-ghost"
+                      size="icon"
                       onClick={async () => {
                         const res = await deleteCustomExercise(ex.id);
                         if (!res.ok && res.error) {
@@ -1808,10 +1926,7 @@ export default function GymPage() {
                       }}
                       aria-label={`Delete custom exercise ${ex.name}`}
                     >
-                      <Trash2
-                        className="h-4 w-4 text-[var(--status-danger)]"
-                        aria-hidden="true"
-                      />
+                      <Trash2 className="h-4 w-4" aria-hidden="true" />
                     </Button>
                   )}
                 </div>
@@ -1843,7 +1958,7 @@ export default function GymPage() {
             />
           </div>
 
-          <ul className="max-h-72 overflow-y-auto divide-y divide-[var(--border-default)] border border-[var(--border-default)] rounded-md">
+          <ul className="max-h-72 overflow-y-auto divide-y divide-[var(--border-default)] border border-[var(--border-default)] rounded-2xl">
             {filteredCatalog.map((ex) => {
               const lastSpec = formatLatestExerciseSpec(
                 ex,
@@ -1860,7 +1975,7 @@ export default function GymPage() {
                   </div>
                   <div className="text-xs text-[var(--text-secondary)] tabular-nums">
                     {ex.muscle_group} ({ex.equipment})
-                    {lastSpec ? ` • Last: ${lastSpec}` : ""}
+                    {lastSpec ? ` | Last: ${lastSpec}` : ""}
                   </div>
                 </div>
                 <Button
@@ -1977,7 +2092,7 @@ export default function GymPage() {
             {newTplItems.map((item, idx) => (
               <div
                 key={idx}
-                className="grid grid-cols-12 gap-2 items-end rounded-md border border-[var(--border-default)] bg-[var(--bg-muted)] p-2.5"
+                className="grid grid-cols-12 gap-2 items-end rounded-2xl border border-[var(--border-default)] bg-[var(--bg-muted)] p-3"
               >
                 <div className="col-span-12 sm:col-span-6">
                   <Label htmlFor={`tpl-ex-${idx}`}>Exercise</Label>
@@ -2007,6 +2122,8 @@ export default function GymPage() {
                   <Input
                     id={`tpl-sets-${idx}`}
                     type="number"
+                    min={1}
+                    max={20}
                     value={item.target_sets}
                     onChange={(e) =>
                       setNewTplItems((prev) =>
@@ -2014,7 +2131,7 @@ export default function GymPage() {
                           i === idx
                             ? {
                                 ...row,
-                                target_sets: Number(e.target.value) || 3,
+                                target_sets: e.target.value,
                               }
                             : row
                         )
@@ -2028,6 +2145,8 @@ export default function GymPage() {
                   <Input
                     id={`tpl-reps-${idx}`}
                     type="number"
+                    min={1}
+                    max={200}
                     value={item.target_reps}
                     onChange={(e) =>
                       setNewTplItems((prev) =>
@@ -2035,7 +2154,7 @@ export default function GymPage() {
                           i === idx
                             ? {
                                 ...row,
-                                target_reps: Number(e.target.value) || 10,
+                                target_reps: e.target.value,
                               }
                             : row
                         )
@@ -2044,10 +2163,10 @@ export default function GymPage() {
                   />
                 </div>
 
-                <div className="col-span-4 sm:col-span-2">
+                <div className="col-span-4 sm:col-span-2 flex justify-end">
                   <Button
-                    variant="ghost"
-                    size="sm"
+                    variant="danger-ghost"
+                    size="icon"
                     onClick={() =>
                       setNewTplItems((prev) =>
                         prev.filter((_, i) => i !== idx)
@@ -2056,17 +2175,14 @@ export default function GymPage() {
                     disabled={newTplItems.length <= 1}
                     aria-label="Remove exercise from routine"
                   >
-                    <Trash2
-                      className="h-4 w-4 text-[var(--status-danger)]"
-                      aria-hidden="true"
-                    />
+                    <Trash2 className="h-4 w-4" aria-hidden="true" />
                   </Button>
                 </div>
               </div>
             ))}
           </div>
 
-          <div className="flex items-center justify-between pt-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
             <Button
               type="button"
               variant="secondary"
@@ -2076,8 +2192,8 @@ export default function GymPage() {
                   ...prev,
                   {
                     exercise_id: exercises[0]?.id ?? "",
-                    target_sets: 3,
-                    target_reps: 10,
+                    target_sets: "3",
+                    target_reps: "10",
                     rest_sec: 90,
                   },
                 ])
@@ -2121,7 +2237,7 @@ export default function GymPage() {
         }
       >
         <div className="space-y-4">
-          <div className="rounded-md border border-[var(--border-default)] bg-[var(--bg-muted)] p-3 space-y-3">
+          <div className="rounded-2xl border border-[var(--border-default)] bg-[var(--bg-muted)] p-3.5 space-y-3">
             <div>
               <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
                 Workout
@@ -2145,9 +2261,14 @@ export default function GymPage() {
                   Duration
                 </div>
                 <div className="text-sm font-mono font-bold text-[var(--text-primary)]">
-                  {editingSessionId
-                    ? `${Math.round((editedDurationSec ?? 0) / 60)} min (${formatClock(elapsedSec)})`
-                    : formatClock(elapsedSec)}
+                  {editingSessionId ? (
+                    <>
+                      {Math.round((editedDurationSec ?? 0) / 60)} min (
+                      <LiveElapsedClockDisplay />)
+                    </>
+                  ) : (
+                    <LiveElapsedClockDisplay />
+                  )}
                 </div>
               </div>
               <div>
@@ -2181,7 +2302,7 @@ export default function GymPage() {
           </div>
 
           {totalSetsCount > completedSetsCount && (
-            <div className="rounded-md border border-[var(--status-warning)] bg-[var(--status-warning-bg)] px-3 py-2 text-xs font-semibold text-[var(--status-warning)]">
+            <div className="rounded-2xl border border-[var(--status-warning)] bg-[var(--status-warning-bg)] px-3.5 py-2.5 text-xs font-semibold text-[var(--status-warning)]">
               {totalSetsCount - completedSetsCount} unchecked{" "}
               {totalSetsCount - completedSetsCount === 1 ? "set" : "sets"} will
               not be saved.
@@ -2215,6 +2336,70 @@ export default function GymPage() {
           </div>
         </div>
       </ModalDialog>
+
+      {/* Modal E: Confirm Discard Workout / Cancel Edit */}
+      <DiscardWorkoutConfirmModal
+        isOpen={isDiscardConfirmModalOpen}
+        onClose={() => setIsDiscardConfirmModalOpen(false)}
+        onConfirm={() => {
+          setIsDiscardConfirmModalOpen(false);
+          setDurationMinDraft(null);
+          setIsSaveConfirmModalOpen(false);
+          endWorkout();
+        }}
+        editingSessionId={editingSessionId}
+        workoutName={workoutName}
+        completedSetsCount={completedSetsCount}
+        totalSetsCount={totalSetsCount}
+      />
+
+      {/* Modal F: Confirm Delete Past Workout Log */}
+      {(() => {
+        const targetSession = pendingDeleteSessionId
+          ? workoutSessions.find((s) => s.id === pendingDeleteSessionId) ?? null
+          : null;
+        return (
+          <ConfirmDialog
+            isOpen={Boolean(pendingDeleteSessionId)}
+            onClose={() => setPendingDeleteSessionId(null)}
+            onConfirm={async () => {
+              if (!pendingDeleteSessionId) return;
+              const idToDelete = pendingDeleteSessionId;
+              setPendingDeleteSessionId(null);
+              await deleteWorkoutSession(idToDelete);
+              setFeedback({
+                tone: "success",
+                text: `Deleted workout log "${targetSession?.name ?? "Session"}".`,
+              });
+            }}
+            title="Delete Workout Log?"
+            message={
+              targetSession
+                ? `Permanently delete "${targetSession.name}" (${targetSession.sets.length} sets)? This action cannot be undone.`
+                : "Permanently delete this workout log? This action cannot be undone."
+            }
+            confirmLabel="Delete Log"
+            cancelLabel="Keep Log"
+            tone="danger"
+          />
+        );
+      })()}
+
+      {/* Modal G: Confirm Replace Active Workout */}
+      <ConfirmDialog
+        isOpen={Boolean(pendingReplaceConfirm)}
+        onClose={() => setPendingReplaceConfirm(null)}
+        onConfirm={() => {
+          const action = pendingReplaceConfirm;
+          setPendingReplaceConfirm(null);
+          action?.onConfirm();
+        }}
+        title={pendingReplaceConfirm?.title ?? "Replace Active Workout?"}
+        message={pendingReplaceConfirm?.message ?? ""}
+        confirmLabel={pendingReplaceConfirm?.confirmLabel ?? "Replace"}
+        cancelLabel="Keep Current"
+        tone="danger"
+      />
     </div>
   );
 }

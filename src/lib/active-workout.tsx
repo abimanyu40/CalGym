@@ -34,6 +34,7 @@ export interface DraftSetRow {
   distance_input: string;
   completed: boolean;
   rest_sec: number;
+  created_at?: string;
 }
 
 export interface DraftExerciseBlock {
@@ -83,13 +84,17 @@ interface ActiveWorkoutContextValue {
   startWorkout: (init?: Partial<Omit<PersistedWorkout, "active">>) => void;
   /** Clears the draft and stops all timers (used by Save and Discard). */
   endWorkout: () => void;
-  elapsedSec: number;
-  restRemainingSec: number;
   restRunning: boolean;
+  restHasRemaining: boolean;
   startRest: (seconds: number) => void;
   toggleRest: () => void;
   adjustRest: (deltaSec: number) => void;
   resetRest: () => void;
+}
+
+interface ActiveWorkoutClockValue {
+  elapsedSec: number;
+  restRemainingSec: number;
 }
 
 const ONGOING_NOTIFICATION_TAG = "calgym-workout-active";
@@ -111,6 +116,9 @@ const EMPTY: PersistedWorkout = {
 };
 
 const ActiveWorkoutContext = createContext<ActiveWorkoutContextValue | null>(
+  null
+);
+const ActiveWorkoutClockContext = createContext<ActiveWorkoutClockValue | null>(
   null
 );
 
@@ -175,9 +183,14 @@ function requestNotificationPermission(): void {
   void Notification.requestPermission().catch(() => {});
 }
 
+type AppNotificationOptions = NotificationOptions & {
+  renotify?: boolean;
+  vibrate?: number[];
+};
+
 async function showAppNotification(
   title: string,
-  options: NotificationOptions
+  options: AppNotificationOptions
 ): Promise<void> {
   if (typeof window === "undefined" || !("Notification" in window)) return;
   if (Notification.permission !== "granted") return;
@@ -222,6 +235,12 @@ export function ActiveWorkoutProvider({
     () => typeof document !== "undefined" && document.visibilityState !== "visible"
   );
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const audioBufferRef = useRef<AudioBuffer | null>(null);
+  const audioFetchStartedRef = useRef(false);
+  const keepaliveNodeRef = useRef<AudioBufferSourceNode | null>(null);
+  const scheduledNodesRef = useRef<AudioScheduledSourceNode[]>([]);
+  const scheduledEndsAtRef = useRef<number | null>(null);
   const hydratedKeyRef = useRef<string | null>(null);
   const dismissedOngoingRef = useRef(false);
   const weightUnitRef = useRef<WeightUnit>(profile.weight_unit);
@@ -303,18 +322,19 @@ export function ActiveWorkoutProvider({
   const restRunning = state.restEndsAt !== null;
   const restRemainingSec = restRunning
     ? Math.max(0, Math.ceil(((state.restEndsAt as number) - now) / 1000))
-    : state.restPausedSec;
+    : Math.max(0, state.restPausedSec);
+  const restHasRemaining = restRunning || state.restPausedSec > 0;
 
   const isLiveWorkout = state.active && state.editingSessionId === null;
+  const startedMs = state.workoutStartedAt
+    ? Date.parse(state.workoutStartedAt)
+    : NaN;
   const elapsedSec = !state.active
     ? 0
     : state.editingSessionId !== null
       ? Math.max(0, state.editedDurationSec ?? 0)
-      : state.workoutStartedAt
-        ? Math.max(
-            0,
-            Math.floor((now - new Date(state.workoutStartedAt).getTime()) / 1000)
-          )
+      : Number.isFinite(startedMs)
+        ? Math.max(0, Math.floor((now - startedMs) / 1000))
         : 0;
 
   // One shared clock drives the live elapsed timer and the rest countdown.
@@ -371,25 +391,143 @@ export function ActiveWorkoutProvider({
     restRunning,
   ]);
 
-  // Rest finished: play the chime and show alert with workout duration & rest time.
+  const stopScheduledAudio = useCallback(() => {
+    if (keepaliveNodeRef.current) {
+      try {
+        keepaliveNodeRef.current.stop();
+        keepaliveNodeRef.current.disconnect();
+      } catch {
+        // Ignore already-stopped nodes.
+      }
+      keepaliveNodeRef.current = null;
+    }
+    for (const node of scheduledNodesRef.current) {
+      try {
+        node.stop();
+        node.disconnect();
+      } catch {
+        // Ignore already-stopped nodes.
+      }
+    }
+    scheduledNodesRef.current = [];
+  }, []);
+
+  const playChimeFallback = useCallback((ctx: AudioContext, startAt: number) => {
+    const tones = [880, 1046.5, 1318.5];
+    const created: OscillatorNode[] = [];
+    tones.forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      const t0 = startAt + idx * 0.16;
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(freq, t0);
+      gain.gain.setValueAtTime(0.0001, t0);
+      gain.gain.exponentialRampToValueAtTime(0.35, t0 + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.35);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t0);
+      osc.stop(t0 + 0.36);
+      created.push(osc);
+    });
+    return created;
+  }, []);
+
+  // Pre-schedule Web Audio + keepalive while rest is counting down so the
+  // alarm still rings on time when the browser minimizes or throttles JS timers.
+  useEffect(() => {
+    stopScheduledAudio();
+    if (!restRunning || state.restEndsAt === null) {
+      scheduledEndsAtRef.current = null;
+      return;
+    }
+
+    const endsAt = state.restEndsAt;
+    const delayMs = Math.max(0, endsAt - Date.now());
+    const timeoutId = window.setTimeout(() => setNow(Date.now()), delayMs + 25);
+
+    const ctx = audioCtxRef.current;
+    if (ctx) {
+      void ctx.resume().catch(() => {});
+      try {
+        // Near-silent keepalive prevents mobile browsers from suspending the audio thread while minimized.
+        const silentBuf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
+        const keepalive = ctx.createBufferSource();
+        const silentGain = ctx.createGain();
+        silentGain.gain.value = 0.0001;
+        keepalive.buffer = silentBuf;
+        keepalive.loop = true;
+        keepalive.connect(silentGain);
+        silentGain.connect(ctx.destination);
+        keepalive.start();
+        keepaliveNodeRef.current = keepalive;
+
+        const startAt = ctx.currentTime + delayMs / 1000;
+        if (audioBufferRef.current) {
+          const alarmSrc = ctx.createBufferSource();
+          alarmSrc.buffer = audioBufferRef.current;
+          alarmSrc.connect(ctx.destination);
+          alarmSrc.start(startAt);
+          scheduledNodesRef.current = [alarmSrc];
+        } else {
+          scheduledNodesRef.current = playChimeFallback(ctx, startAt);
+        }
+        scheduledEndsAtRef.current = endsAt;
+      } catch {
+        scheduledEndsAtRef.current = null;
+      }
+    }
+
+    return () => {
+      window.clearTimeout(timeoutId);
+      stopScheduledAudio();
+    };
+  }, [restRunning, state.restEndsAt, stopScheduledAudio, playChimeFallback]);
+
+  // Rest finished: play the chime (if not already ringing via Web Audio) and show alert.
   useEffect(() => {
     if (!restRunning || (state.restEndsAt as number) > now) return;
+    const finishedEndsAt = state.restEndsAt as number;
     const finishedRestDuration = state.restDurationSec;
+    const alreadyScheduledInAudioThread =
+      scheduledEndsAtRef.current === finishedEndsAt &&
+      audioCtxRef.current?.state === "running";
+
     setState((prev) => ({
       ...prev,
       restEndsAt: null,
       restPausedSec: 0,
       restDurationSec: 0,
     }));
-    try {
-      const el = audioRef.current;
-      if (el) {
-        el.currentTime = 0;
-        void el.play().catch(() => {});
+
+    if (!alreadyScheduledInAudioThread) {
+      try {
+        const el = audioRef.current;
+        if (el) {
+          el.currentTime = 0;
+          void el.play().catch(() => {
+            const ctx = audioCtxRef.current;
+            if (ctx) {
+              void ctx.resume().catch(() => {});
+              playChimeFallback(ctx, ctx.currentTime);
+            }
+          });
+        } else if (audioCtxRef.current) {
+          const ctx = audioCtxRef.current;
+          void ctx.resume().catch(() => {});
+          playChimeFallback(ctx, ctx.currentTime);
+        }
+      } catch {
+        // Audio is best-effort.
       }
-    } catch {
-      // Audio is best-effort.
     }
+
+    try {
+      navigator.vibrate?.([250, 120, 250, 120, 400]);
+    } catch {
+      // Vibration API is best-effort.
+    }
+
     if (typeof document !== "undefined" && document.visibilityState !== "visible") {
       const { title, body } = buildRestDoneNotification({
         workoutActive: state.active,
@@ -401,6 +539,10 @@ export function ActiveWorkoutProvider({
         body,
         icon: NOTIFICATION_ICON,
         tag: REST_DONE_NOTIFICATION_TAG,
+        renotify: true,
+        requireInteraction: true,
+        silent: false,
+        vibrate: [250, 120, 250, 120, 400],
       });
     }
   }, [
@@ -411,6 +553,7 @@ export function ActiveWorkoutProvider({
     state.workoutName,
     elapsedSec,
     now,
+    playChimeFallback,
   ]);
 
   const makeSetter = useCallback(
@@ -436,8 +579,46 @@ export function ActiveWorkoutProvider({
     [makeSetter]
   );
 
+  const ensureAudio = useCallback(() => {
+    // Created & resumed inside a tap so mobile browsers keep audio unlocked in the background.
+    if (!audioRef.current && typeof Audio !== "undefined") {
+      audioRef.current = new Audio("/sounds/rest-done.mp3");
+      audioRef.current.preload = "auto";
+    }
+    if (typeof window === "undefined") return;
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext })
+        .webkitAudioContext;
+    if (!AudioCtx) return;
+    if (!audioCtxRef.current) {
+      try {
+        audioCtxRef.current = new AudioCtx();
+      } catch {
+        return;
+      }
+    }
+    const ctx = audioCtxRef.current;
+    if (ctx.state === "suspended") {
+      void ctx.resume().catch(() => {});
+    }
+    if (!audioFetchStartedRef.current) {
+      audioFetchStartedRef.current = true;
+      fetch("/sounds/rest-done.mp3")
+        .then((res) => (res.ok ? res.arrayBuffer() : null))
+        .then((buf) => (buf ? ctx.decodeAudioData(buf) : null))
+        .then((decoded) => {
+          if (decoded) audioBufferRef.current = decoded;
+        })
+        .catch(() => {
+          // Chime oscillator fallback handles offline/decode failures.
+        });
+    }
+  }, []);
+
   const startWorkout = useCallback(
     (init?: Partial<Omit<PersistedWorkout, "active">>) => {
+      ensureAudio();
       dismissedOngoingRef.current = false;
       requestNotificationPermission();
       setState((prev) => ({
@@ -452,7 +633,7 @@ export function ActiveWorkoutProvider({
       }));
       setNow(Date.now());
     },
-    []
+    [ensureAudio]
   );
 
   const endWorkout = useCallback(() => {
@@ -461,27 +642,22 @@ export function ActiveWorkoutProvider({
     setState(EMPTY);
   }, []);
 
-  const ensureAudio = () => {
-    // Created inside a tap so mobile browsers allow playback later.
-    if (!audioRef.current && typeof Audio !== "undefined") {
-      audioRef.current = new Audio("/sounds/rest-done.mp3");
-      audioRef.current.preload = "auto";
-    }
-  };
-
-  const startRest = useCallback((seconds: number) => {
-    ensureAudio();
-    dismissedOngoingRef.current = false;
-    requestNotificationPermission();
-    const t = Date.now();
-    setNow(t);
-    setState((prev) => ({
-      ...prev,
-      restEndsAt: t + seconds * 1000,
-      restPausedSec: 0,
-      restDurationSec: seconds,
-    }));
-  }, []);
+  const startRest = useCallback(
+    (seconds: number) => {
+      ensureAudio();
+      dismissedOngoingRef.current = false;
+      requestNotificationPermission();
+      const t = Date.now();
+      setNow(t);
+      setState((prev) => ({
+        ...prev,
+        restEndsAt: t + seconds * 1000,
+        restPausedSec: 0,
+        restDurationSec: seconds,
+      }));
+    },
+    [ensureAudio]
+  );
 
   const toggleRest = useCallback(() => {
     ensureAudio();
@@ -498,7 +674,7 @@ export function ActiveWorkoutProvider({
           ? { ...prev, restEndsAt: t + prev.restPausedSec * 1000, restPausedSec: 0 }
           : prev
     );
-  }, []);
+  }, [ensureAudio]);
 
   const adjustRest = useCallback((deltaSec: number) => {
     setState((prev) => {
@@ -527,31 +703,59 @@ export function ActiveWorkoutProvider({
     }));
   }, []);
 
-  const value: ActiveWorkoutContextValue = {
-    hydrated,
-    active: state.active,
-    editingSessionId: state.editingSessionId,
-    activeTemplateId: state.activeTemplateId,
-    workoutName: state.workoutName,
-    workoutStartedAt: state.workoutStartedAt,
-    editedDurationSec: state.editedDurationSec,
-    workoutNotes: state.workoutNotes,
-    blocks: state.blocks,
-    ...setters,
-    startWorkout,
-    endWorkout,
-    elapsedSec,
-    restRemainingSec,
-    restRunning,
-    startRest,
-    toggleRest,
-    adjustRest,
-    resetRest,
-  };
+  const value = useMemo<ActiveWorkoutContextValue>(
+    () => ({
+      hydrated,
+      active: state.active,
+      editingSessionId: state.editingSessionId,
+      activeTemplateId: state.activeTemplateId,
+      workoutName: state.workoutName,
+      workoutStartedAt: state.workoutStartedAt,
+      editedDurationSec: state.editedDurationSec,
+      workoutNotes: state.workoutNotes,
+      blocks: state.blocks,
+      ...setters,
+      startWorkout,
+      endWorkout,
+      restRunning,
+      restHasRemaining,
+      startRest,
+      toggleRest,
+      adjustRest,
+      resetRest,
+    }),
+    [
+      hydrated,
+      state.active,
+      state.editingSessionId,
+      state.activeTemplateId,
+      state.workoutName,
+      state.workoutStartedAt,
+      state.editedDurationSec,
+      state.workoutNotes,
+      state.blocks,
+      setters,
+      startWorkout,
+      endWorkout,
+      restRunning,
+      restHasRemaining,
+      startRest,
+      toggleRest,
+      adjustRest,
+      resetRest,
+    ]
+  );
+
+  const clockValue = useMemo<ActiveWorkoutClockValue>(
+    () => ({ elapsedSec, restRemainingSec }),
+    [elapsedSec, restRemainingSec]
+  );
 
   return (
     <ActiveWorkoutContext.Provider value={value}>
-      {children}
+      <ActiveWorkoutClockContext.Provider value={clockValue}>
+        {children}
+      </ActiveWorkoutClockContext.Provider>
     </ActiveWorkoutContext.Provider>
   );
 }
@@ -560,6 +764,16 @@ export function useActiveWorkout(): ActiveWorkoutContextValue {
   const ctx = useContext(ActiveWorkoutContext);
   if (!ctx) {
     throw new Error("useActiveWorkout must be used inside ActiveWorkoutProvider");
+  }
+  return ctx;
+}
+
+export function useActiveWorkoutClock(): ActiveWorkoutClockValue {
+  const ctx = useContext(ActiveWorkoutClockContext);
+  if (!ctx) {
+    throw new Error(
+      "useActiveWorkoutClock must be used inside ActiveWorkoutProvider"
+    );
   }
   return ctx;
 }
@@ -592,9 +806,11 @@ export function computeEndedAtFromDurationSec(
 }
 
 export function formatClock(totalSec: number): string {
-  const h = Math.floor(totalSec / 3600);
-  const m = Math.floor((totalSec % 3600) / 60);
-  const s = totalSec % 60;
+  const safe =
+    Number.isFinite(totalSec) && totalSec > 0 ? Math.floor(totalSec) : 0;
+  const h = Math.floor(safe / 3600);
+  const m = Math.floor((safe % 3600) / 60);
+  const s = safe % 60;
   const mm = String(m).padStart(2, "0");
   const ss = String(s).padStart(2, "0");
   return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
