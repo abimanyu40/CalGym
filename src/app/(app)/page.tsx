@@ -189,7 +189,7 @@ export default function TodayDashboardPage() {
         </div>
 
         {/* 4 Primary Quick Actions */}
-        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
+        <div className="w-full sm:w-auto grid grid-cols-2 sm:grid-cols-4 gap-2">
           <Link
             href="/calories"
             className="ui-btn ui-btn-primary min-h-[44px] inline-flex items-center justify-center gap-2 rounded-full bg-[var(--accent-primary)] px-4 py-2 text-xs font-bold text-white hover:bg-[var(--accent-hover)] whitespace-nowrap"
@@ -581,15 +581,16 @@ export default function TodayDashboardPage() {
             />
           </div>
 
-          <div className="flex justify-end gap-2 pt-2">
+          <div className="grid grid-cols-2 gap-2.5 pt-2">
             <Button
               type="button"
               variant="outline"
+              className="w-full"
               onClick={() => setIsWeightModalOpen(false)}
             >
               <span>Cancel</span>
             </Button>
-            <Button type="submit" variant="primary">
+            <Button type="submit" variant="primary" className="w-full">
               <span>Save Body Weight</span>
             </Button>
           </div>

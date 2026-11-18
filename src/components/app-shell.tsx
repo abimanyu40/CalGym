@@ -234,6 +234,43 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     updateProfile({ theme: next });
   };
 
+  const getNavIndex = (path: string) =>
+    Math.max(
+      0,
+      NAV_ITEMS.findIndex((item) =>
+        item.href === "/"
+          ? path === "/"
+          : path === item.href || path.startsWith(`${item.href}/`)
+      )
+    );
+
+  const currentRouteIndex = getNavIndex(pathname);
+  const [navMotion, setNavMotion] = useState<{
+    path: string;
+    prevIndex: number;
+    dir: "forward" | "backward";
+    animate: boolean;
+  }>({
+    path: pathname,
+    prevIndex: currentRouteIndex,
+    dir: "forward",
+    animate: false,
+  });
+
+  let navDirection = navMotion.dir;
+  let shouldAnimatePage = navMotion.animate;
+  if (pathname !== navMotion.path) {
+    navDirection =
+      currentRouteIndex >= navMotion.prevIndex ? "forward" : "backward";
+    shouldAnimatePage = true;
+    setNavMotion({
+      path: pathname,
+      prevIndex: currentRouteIndex,
+      dir: navDirection,
+      animate: true,
+    });
+  }
+
   const effectivePath = optimisticHref ?? pathname;
 
   const isNavActive = (href: string) => {
@@ -241,10 +278,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     return effectivePath === href || effectivePath.startsWith(`${href}/`);
   };
 
-  const activeNavIndex = Math.max(
-    0,
-    NAV_ITEMS.findIndex((item) => isNavActive(item.href))
-  );
+  const activeNavIndex = getNavIndex(effectivePath);
 
   const handleNavClick = (href: string) => {
     if (!isNavActive(href)) {
@@ -452,11 +486,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           id="main-content"
           aria-busy={!isReady}
           className={cn(
-            "flex-1 w-full max-w-5xl mx-auto px-3 sm:px-4 pt-3.5 sm:pt-5 md:pb-10",
+            "flex-1 w-full max-w-5xl mx-auto overflow-x-hidden px-3 sm:px-4 pt-3.5 sm:pt-5 md:pb-10",
             showWorkoutOverlay ? "pb-44" : "pb-28"
           )}
         >
-          {children}
+          <div
+            key={pathname}
+            data-nav-dir={navDirection}
+            className={shouldAnimatePage ? "page-directional-enter" : undefined}
+          >
+            {children}
+          </div>
         </main>
       </div>
 

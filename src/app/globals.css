@@ -194,7 +194,7 @@ dialog.ui-modal {
   backdrop-filter: blur(28px) saturate(180%);
   -webkit-backdrop-filter: blur(28px) saturate(180%);
   transition-property: opacity, scale, translate, filter, display, overlay;
-  transition-duration: 240ms, 280ms, 280ms, 240ms, 280ms, 280ms;
+  transition-duration: 220ms, 260ms, 260ms, 220ms, 260ms, 260ms;
   transition-timing-function:
     ease-out,
     cubic-bezier(0.32, 0, 0.24, 1),
@@ -205,9 +205,9 @@ dialog.ui-modal {
   transition-behavior: allow-discrete;
 
   @media (prefers-reduced-motion: no-preference) {
-    scale: 0.88 0.84;
-    translate: 0 24px;
-    filter: blur(8px);
+    scale: 0.94;
+    translate: 0 18px;
+    filter: blur(6px);
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -225,7 +225,7 @@ dialog.ui-modal::backdrop {
     -webkit-backdrop-filter,
     display,
     overlay;
-  transition-duration: 260ms;
+  transition-duration: 240ms;
   transition-timing-function: ease-out;
   transition-behavior: allow-discrete;
 
@@ -242,29 +242,22 @@ dialog.ui-modal::backdrop {
   }
 
   @media (prefers-reduced-motion: no-preference) {
-    scale: 1 1;
+    scale: 1;
     translate: 0 0;
     filter: blur(0px);
-    transition-duration: 240ms, 520ms, 520ms, 240ms, 520ms, 520ms;
+    transition-duration: 220ms, 280ms, 280ms, 220ms, 280ms, 280ms;
     transition-timing-function:
       ease-out,
       cubic-bezier(0.22, 1, 0.36, 1),
       cubic-bezier(0.22, 1, 0.36, 1),
-      ease-out,
-      ease-out,
-      ease-out;
-    transition-timing-function:
-      ease-out,
-      linear(0, 0.42 10%, 0.91 22%, 1.06 34%, 0.985 52%, 1.01 72%, 0.998 88%, 1),
-      linear(0, 0.42 10%, 0.91 22%, 1.06 34%, 0.985 52%, 1.01 72%, 0.998 88%, 1),
       ease-out,
       ease-out,
       ease-out;
 
     @starting-style {
-      scale: 0.85 0.80;
-      translate: 0 28px;
-      filter: blur(8px);
+      scale: 0.92;
+      translate: 0 20px;
+      filter: blur(6px);
     }
   }
 
@@ -293,16 +286,11 @@ dialog.ui-modal::backdrop {
   opacity: 1;
   background-image: var(--glass-sheen);
   transition-property: opacity, scale, translate, filter;
-  transition-duration: 200ms, 440ms, 440ms, 220ms;
+  transition-duration: 200ms, 260ms, 260ms, 200ms;
   transition-timing-function:
     ease-out,
     cubic-bezier(0.22, 1, 0.36, 1),
     cubic-bezier(0.22, 1, 0.36, 1),
-    ease-out;
-  transition-timing-function:
-    ease-out,
-    linear(0, 0.42 10%, 0.91 22%, 1.055 35%, 0.985 55%, 1.008 76%, 1),
-    linear(0, 0.42 10%, 0.91 22%, 1.055 35%, 0.985 55%, 1.008 76%, 1),
     ease-out;
 
   @starting-style {
@@ -310,19 +298,106 @@ dialog.ui-modal::backdrop {
   }
 
   @media (prefers-reduced-motion: no-preference) {
-    scale: 1 1;
+    scale: 1;
     translate: 0 0;
     filter: blur(0px);
 
     @starting-style {
-      scale: 0.92 0.88;
-      translate: 0 14px;
+      scale: 0.96;
+      translate: 0 12px;
       filter: blur(4px);
     }
   }
 
   @media (prefers-reduced-motion: reduce) {
     transition-duration: 0.1s;
+  }
+}
+
+/* Directional page & sub-tab transitions */
+@keyframes slide-to-left {
+  to {
+    transform: translateX(-28px);
+    opacity: 0;
+  }
+}
+
+@keyframes slide-from-right {
+  from {
+    transform: translateX(28px);
+    opacity: 0;
+  }
+}
+
+@keyframes slide-to-right {
+  to {
+    transform: translateX(28px);
+    opacity: 0;
+  }
+}
+
+@keyframes slide-from-left {
+  from {
+    transform: translateX(-28px);
+    opacity: 0;
+  }
+}
+
+@keyframes page-enter-from-right {
+  from {
+    opacity: 0;
+    translate: 24px 0;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+
+@keyframes page-enter-from-left {
+  from {
+    opacity: 0;
+    translate: -24px 0;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+
+::view-transition-group(root) {
+  animation: 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+html:active-view-transition-type(forward)::view-transition-old(root) {
+  animation-name: slide-to-left;
+}
+
+html:active-view-transition-type(forward)::view-transition-new(root) {
+  animation-name: slide-from-right;
+}
+
+html:active-view-transition-type(backward)::view-transition-old(root) {
+  animation-name: slide-to-right;
+}
+
+html:active-view-transition-type(backward)::view-transition-new(root) {
+  animation-name: slide-from-left;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(root) {
+    animation: none !important;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .page-directional-enter[data-nav-dir="forward"] {
+    animation: page-enter-from-right 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  .page-directional-enter[data-nav-dir="backward"] {
+    animation: page-enter-from-left 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
   }
 }
 
@@ -356,14 +431,10 @@ html.dark .floating-desktop-rail {
   border: 1px solid rgb(255 255 255 / 0.22);
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.26);
   transition-property: translate, scale, background-color;
-  transition-duration: 420ms, 340ms, 200ms;
+  transition-duration: 280ms, 180ms, 200ms;
   transition-timing-function:
     cubic-bezier(0.22, 1, 0.36, 1),
     cubic-bezier(0.22, 1, 0.36, 1),
-    ease;
-  transition-timing-function:
-    linear(0, 0.42 10%, 0.91 22%, 1.055 36%, 0.985 56%, 1.008 76%, 1),
-    linear(0, 0.42 10%, 0.91 22%, 1.055 36%, 0.985 56%, 1.008 76%, 1),
     ease;
 
   @media (prefers-reduced-motion: reduce) {
@@ -376,13 +447,10 @@ html.dark .floating-desktop-rail {
   translate: 0 calc(var(--nav-index, 0) * 100%);
   scale: 1;
   transition-property: translate, scale;
-  transition-duration: 400ms, 340ms;
+  transition-duration: 280ms, 180ms;
   transition-timing-function:
     cubic-bezier(0.22, 1, 0.36, 1),
     cubic-bezier(0.22, 1, 0.36, 1);
-  transition-timing-function:
-    linear(0, 0.42 10%, 0.91 22%, 1.055 36%, 0.985 56%, 1.008 76%, 1),
-    linear(0, 0.42 10%, 0.91 22%, 1.055 36%, 0.985 56%, 1.008 76%, 1);
 
   @media (prefers-reduced-motion: reduce) {
     transition: none;
@@ -393,8 +461,8 @@ html.dark .floating-desktop-rail {
   background-color: rgb(255 255 255 / 0.24);
 
   @media (prefers-reduced-motion: no-preference) {
-    scale: 0.94 0.9;
-    transition-duration: 420ms, 95ms, 200ms;
+    scale: 0.96;
+    transition-duration: 280ms, 110ms, 200ms;
   }
 }
 
@@ -402,14 +470,10 @@ html.dark .floating-desktop-rail {
   translate: 0px 0;
   scale: 1;
   transition-property: translate, scale, color;
-  transition-duration: 360ms, 360ms, 200ms;
+  transition-duration: 240ms, 240ms, 200ms;
   transition-timing-function:
     cubic-bezier(0.22, 1, 0.36, 1),
     cubic-bezier(0.22, 1, 0.36, 1),
-    ease;
-  transition-timing-function:
-    linear(0, 0.42 10%, 0.91 22%, 1.055 36%, 0.985 56%, 1.008 76%, 1),
-    linear(0, 0.42 10%, 0.91 22%, 1.055 36%, 0.985 56%, 1.008 76%, 1),
     ease;
 
   @media (prefers-reduced-motion: reduce) {
@@ -422,26 +486,25 @@ html.dark .floating-desktop-rail {
   .floating-nav-link[aria-current="page"] .floating-nav-item-icon,
   .floating-nav-link[data-active="true"] .floating-nav-item-icon {
     translate: 0px -1px;
-    scale: 1.08;
+    scale: 1.06;
   }
 
   .floating-nav-link:active .floating-nav-item-icon {
-    scale: 0.88;
-    transition-duration: 95ms;
+    scale: 0.92;
+    transition-duration: 100ms;
   }
 }
 
-.segmented-pill-2 {
+.segmented-pill-2,
+.segmented-pill-4-inline {
   translate: calc(var(--tab-index, 0) * 100%) 0;
   scale: 1;
-  transition-property: translate, scale;
-  transition-duration: 400ms, 340ms;
+  transition-property: translate, scale, opacity;
+  transition-duration: 280ms, 180ms, 180ms;
   transition-timing-function:
     cubic-bezier(0.22, 1, 0.36, 1),
-    cubic-bezier(0.22, 1, 0.36, 1);
-  transition-timing-function:
-    linear(0, 0.42 10%, 0.91 22%, 1.055 36%, 0.985 56%, 1.008 76%, 1),
-    linear(0, 0.42 10%, 0.91 22%, 1.055 36%, 0.985 56%, 1.008 76%, 1);
+    cubic-bezier(0.22, 1, 0.36, 1),
+    ease-out;
 
   @media (prefers-reduced-motion: reduce) {
     transition: none;
@@ -452,13 +515,10 @@ html.dark .floating-desktop-rail {
   translate: var(--tab-x, 0%) var(--tab-y, 0%);
   scale: 1;
   transition-property: translate, scale;
-  transition-duration: 400ms, 340ms;
+  transition-duration: 280ms, 180ms;
   transition-timing-function:
     cubic-bezier(0.22, 1, 0.36, 1),
     cubic-bezier(0.22, 1, 0.36, 1);
-  transition-timing-function:
-    linear(0, 0.42 10%, 0.91 22%, 1.055 36%, 0.985 56%, 1.008 76%, 1),
-    linear(0, 0.42 10%, 0.91 22%, 1.055 36%, 0.985 56%, 1.008 76%, 1);
 
   @media (prefers-reduced-motion: reduce) {
     transition: none;
@@ -468,9 +528,10 @@ html.dark .floating-desktop-rail {
 @media (prefers-reduced-motion: no-preference) {
   [role="tablist"]:has(button:active) .segmented-pill-2,
   [role="group"]:has(button:active) .segmented-pill-2,
-  [role="tablist"]:has(button:active) .segmented-pill-4 {
-    scale: 0.95 0.91;
-    transition-duration: 400ms, 95ms;
+  [role="tablist"]:has(button:active) .segmented-pill-4,
+  [role="group"]:has(button:active) .segmented-pill-4-inline {
+    scale: 0.96;
+    transition-duration: 280ms, 110ms, 180ms;
   }
 }
 
@@ -480,7 +541,7 @@ html.dark .floating-desktop-rail {
   }
 }
 
-/* Liquid glass button press & rebound physics */
+/* Liquid glass button press physics (smooth, non-bouncing) */
 .ui-btn {
   position: relative;
   overflow: hidden;
@@ -489,12 +550,12 @@ html.dark .floating-desktop-rail {
   backdrop-filter: blur(12px) saturate(150%);
   -webkit-backdrop-filter: blur(12px) saturate(150%);
   transition-property: box-shadow, background-color, border-color, color, opacity;
-  transition-duration: 220ms, 150ms, 150ms, 150ms, 150ms;
+  transition-duration: 180ms, 150ms, 150ms, 150ms, 150ms;
   transition-timing-function: ease-out, ease, ease, ease, ease;
 
   @media (prefers-reduced-motion: no-preference) {
     translate: 0px 0;
-    scale: 1 1;
+    scale: 1;
     transition-property:
       scale,
       translate,
@@ -503,18 +564,10 @@ html.dark .floating-desktop-rail {
       border-color,
       color,
       opacity;
-    transition-duration: 420ms, 420ms, 220ms, 150ms, 150ms, 150ms, 150ms;
+    transition-duration: 160ms, 160ms, 180ms, 150ms, 150ms, 150ms, 150ms;
     transition-timing-function:
       cubic-bezier(0.22, 1, 0.36, 1),
       cubic-bezier(0.22, 1, 0.36, 1),
-      ease-out,
-      ease,
-      ease,
-      ease,
-      ease;
-    transition-timing-function:
-      linear(0, 0.45 11%, 0.94 24%, 1.055 36%, 0.985 56%, 1.008 76%, 1),
-      linear(0, 0.45 11%, 0.94 24%, 1.055 36%, 0.985 56%, 1.008 76%, 1),
       ease-out,
       ease,
       ease,
@@ -547,17 +600,17 @@ html.dark .floating-desktop-rail {
   );
   mix-blend-mode: soft-light;
   opacity: 0;
-  transition: opacity 380ms ease-out;
+  transition: opacity 280ms ease-out;
 
   @media (prefers-reduced-motion: no-preference) {
-    scale: 0.85;
-    transition: opacity 380ms ease-out, scale 380ms ease-out;
+    scale: 0.9;
+    transition: opacity 280ms ease-out, scale 280ms ease-out;
   }
 }
 
 @media (prefers-reduced-motion: no-preference) and (hover: hover) {
   .ui-btn:not(:disabled):not([aria-disabled="true"]):hover {
-    scale: 1.015 1.015;
+    scale: 1.01;
   }
 }
 
@@ -565,9 +618,9 @@ html.dark .floating-desktop-rail {
   box-shadow: var(--glass-btn-shadow-active);
 
   @media (prefers-reduced-motion: no-preference) {
-    scale: 0.94 0.90;
+    scale: 0.96;
     translate: 0 1px;
-    transition-duration: 95ms, 95ms, 95ms, 150ms, 150ms, 150ms, 150ms;
+    transition-duration: 100ms, 100ms, 100ms, 150ms, 150ms, 150ms, 150ms;
     transition-timing-function: ease-out;
   }
 }
@@ -577,7 +630,7 @@ html.dark .floating-desktop-rail {
   transition-duration: 60ms;
 
   @media (prefers-reduced-motion: no-preference) {
-    scale: 1.15;
+    scale: 1.12;
   }
 }
 
@@ -599,8 +652,8 @@ html.dark .floating-desktop-rail {
   .ui-btn {
     transform: translate3d(0, 0, 0) scale(1);
     transition:
-      transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
-      box-shadow 220ms ease-out,
+      transform 160ms cubic-bezier(0.22, 1, 0.36, 1),
+      box-shadow 180ms ease-out,
       background-color 150ms ease,
       border-color 150ms ease,
       color 150ms ease,
@@ -608,45 +661,46 @@ html.dark .floating-desktop-rail {
   }
 
   .ui-btn:not(:disabled):not([aria-disabled="true"]):active {
-    transform: translate3d(0, 1px, 0) scale(0.94, 0.9);
+    transform: translate3d(0, 1px, 0) scale(0.96);
   }
 
   .floating-nav-pill {
     transform: translate3d(calc(var(--nav-index, 0) * 100%), 0, 0) scale(1);
-    transition: transform 340ms cubic-bezier(0.22, 1, 0.36, 1), background-color 200ms ease;
+    transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1), background-color 200ms ease;
   }
 
   .desktop-nav-pill {
     transform: translate3d(0, calc(var(--nav-index, 0) * 100%), 0) scale(1);
-    transition: transform 300ms cubic-bezier(0.22, 1, 0.36, 1);
+    transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   .floating-nav-dock:has(a:active) .floating-nav-pill {
-    transform: translate3d(calc(var(--nav-index, 0) * 100%), 0, 0) scale(0.94, 0.9);
+    transform: translate3d(calc(var(--nav-index, 0) * 100%), 0, 0) scale(0.96);
   }
 
   .floating-nav-item-icon {
     transform: translate3d(0, 0, 0) scale(1);
-    transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1), color 200ms ease;
+    transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1), color 200ms ease;
   }
 
   .floating-nav-link[aria-current="page"] .floating-nav-item-icon,
   .floating-nav-link[data-active="true"] .floating-nav-item-icon {
-    transform: translate3d(0, -1px, 0) scale(1.08);
+    transform: translate3d(0, -1px, 0) scale(1.06);
   }
 
   .floating-nav-link:active .floating-nav-item-icon {
-    transform: translate3d(0, -1px, 0) scale(0.88);
+    transform: translate3d(0, -1px, 0) scale(0.92);
   }
 
-  .segmented-pill-2 {
+  .segmented-pill-2,
+  .segmented-pill-4-inline {
     transform: translate3d(calc(var(--tab-index, 0) * 100%), 0, 0) scale(1);
-    transition: transform 300ms cubic-bezier(0.22, 1, 0.36, 1);
+    transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease-out;
   }
 
   .segmented-pill-4 {
     transform: translate3d(var(--tab-x, 0%), var(--tab-y, 0%), 0) scale(1);
-    transition: transform 300ms cubic-bezier(0.22, 1, 0.36, 1);
+    transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   @media (min-width: 640px) {

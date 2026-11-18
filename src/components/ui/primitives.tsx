@@ -1,8 +1,43 @@
 "use client";
 
 import React, { useEffect, useId, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
-import { Check, ChevronDown, ChevronUp, Search, X } from "lucide-react";
+import { createPortal, flushSync } from "react-dom";
+import { Check, ChevronDown, Search, X } from "lucide-react";
+
+export type NavDirection = "forward" | "backward";
+
+interface ViewTransitionDocument {
+  startViewTransition?: (callbackOptions: {
+    update: () => void;
+    types?: string[];
+  }) => unknown;
+}
+
+/**
+ * Triggers a typed View Transition when supported, passing whether a View Transition ran to the DOM updater.
+ */
+export function startDirectionalViewTransition(
+  direction: NavDirection,
+  updateDom: (usedViewTransition: boolean) => void
+): void {
+  if (typeof document !== "undefined") {
+    const doc = document as unknown as ViewTransitionDocument;
+    const supportsTypedVt =
+      typeof doc.startViewTransition === "function" &&
+      typeof CSS !== "undefined" &&
+      CSS.supports("selector(:active-view-transition-type(forward))");
+    if (supportsTypedVt && doc.startViewTransition) {
+      doc.startViewTransition({
+        update: () => {
+          flushSync(() => updateDom(true));
+        },
+        types: [direction],
+      });
+      return;
+    }
+  }
+  updateDom(false);
+}
 
 export function cn(...classes: Array<string | false | null | undefined>): string {
   return classes.filter(Boolean).join(" ");
@@ -101,99 +136,25 @@ export const Input = React.forwardRef<
   HTMLInputElement,
   React.InputHTMLAttributes<HTMLInputElement>
 >(({ className, type, disabled, inputMode, step, ...props }, ref) => {
-  const innerRef = useRef<HTMLInputElement | null>(null);
-
-  const setRefs = (node: HTMLInputElement | null) => {
-    innerRef.current = node;
-    if (typeof ref === "function") {
-      ref(node);
-    } else if (ref) {
-      ref.current = node;
-    }
-  };
-
-  if (type === "number") {
-    const resolvedInputMode =
-      inputMode ??
-      (step !== undefined && String(step).includes(".")
+  const resolvedInputMode =
+    inputMode ??
+    (type === "number"
+      ? step !== undefined && String(step).includes(".")
         ? "decimal"
-        : "numeric");
-
-    const handleStep = (direction: 1 | -1) => {
-      const el = innerRef.current;
-      if (!el || el.disabled) return;
-      try {
-        if (direction === 1) {
-          el.stepUp();
-        } else {
-          el.stepDown();
-        }
-      } catch {
-        const current = Number(el.value) || 0;
-        const stepAttr = Number(el.step);
-        const delta =
-          Number.isFinite(stepAttr) && stepAttr > 0 ? stepAttr : 1;
-        el.value = String(current + direction * delta);
-      }
-      const setter = Object.getOwnPropertyDescriptor(
-        window.HTMLInputElement.prototype,
-        "value"
-      )?.set;
-      setter?.call(el, el.value);
-      el.dispatchEvent(new Event("input", { bubbles: true }));
-      el.dispatchEvent(new Event("change", { bubbles: true }));
-    };
-
-    return (
-      <div className="relative flex w-full items-stretch">
-        <input
-          ref={setRefs}
-          type="number"
-          inputMode={resolvedInputMode}
-          step={step}
-          disabled={disabled}
-          className={cn(
-            "w-full min-h-[44px] rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] pl-3 pr-3 sm:pr-9 py-2 text-base sm:text-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] disabled:opacity-50 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none",
-            className
-          )}
-          {...props}
-        />
-        {/* Hide touch-overlapping steppers on mobile so tapping the input never blurs Android's keyboard */}
-        <div className="hidden sm:flex absolute right-[1px] top-[1px] bottom-[1px] w-7 flex-col overflow-hidden rounded-r-[11px] border-l border-[var(--border-default)] bg-[var(--bg-muted)]">
-          <button
-            type="button"
-            tabIndex={-1}
-            disabled={disabled}
-            aria-label="Increase value"
-            onClick={() => handleStep(1)}
-            className="flex flex-1 items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--accent-primary)] hover:text-white active:opacity-80 transition-colors disabled:opacity-40"
-          >
-            <ChevronUp className="h-3.5 w-3.5 stroke-[2.5]" aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            tabIndex={-1}
-            disabled={disabled}
-            aria-label="Decrease value"
-            onClick={() => handleStep(-1)}
-            className="flex flex-1 items-center justify-center border-t border-[var(--border-default)] text-[var(--text-secondary)] hover:bg-[var(--accent-primary)] hover:text-white active:opacity-80 transition-colors disabled:opacity-40"
-          >
-            <ChevronDown className="h-3.5 w-3.5 stroke-[2.5]" aria-hidden="true" />
-          </button>
-        </div>
-      </div>
-    );
-  }
+        : "numeric"
+      : undefined);
 
   return (
     <input
-      ref={setRefs}
+      ref={ref}
       type={type}
-      inputMode={inputMode}
+      inputMode={resolvedInputMode}
       step={step}
       disabled={disabled}
       className={cn(
         "w-full min-h-[44px] rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-2 text-base sm:text-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] transition-[border-color,box-shadow] duration-150 enabled:hover:border-[var(--text-secondary)] focus:border-[var(--accent-primary)] disabled:opacity-50",
+        type === "number" &&
+          "[appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none",
         className
       )}
       {...props}
@@ -937,10 +898,11 @@ export function ConfirmDialog({
     <ModalDialog isOpen={isOpen} onClose={onClose} title={title}>
       <div className="space-y-4">
         <p className="text-sm text-[var(--text-secondary)]">{message}</p>
-        <div className="flex justify-end gap-2 pt-1">
+        <div className="grid grid-cols-2 gap-2.5 pt-1">
           <Button
             type="button"
             variant="outline"
+            className="w-full"
             autoFocus={tone === "danger"}
             disabled={isBusy}
             onClick={onClose}
@@ -950,6 +912,7 @@ export function ConfirmDialog({
           <Button
             type="button"
             variant={tone === "danger" ? "danger" : "primary"}
+            className="w-full"
             disabled={isBusy}
             onClick={() => void onConfirm()}
           >

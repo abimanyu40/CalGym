@@ -7,7 +7,9 @@ import {
   Card,
   Label,
   Select,
+  startDirectionalViewTransition,
   StatusTag,
+  type NavDirection,
 } from "@/components/ui/primitives";
 import { useCalGym } from "@/lib/store";
 import {
@@ -58,6 +60,22 @@ export default function HistoryPage() {
   const distUnit = getPairedDistanceUnit(weightUnit);
 
   const [historyTab, setHistoryTab] = useState<"calories" | "gym">("calories");
+  const [tabTransition, setTabTransition] = useState<{
+    dir: NavDirection;
+    animateCss: boolean;
+  }>({
+    dir: "forward",
+    animateCss: false,
+  });
+
+  const switchHistoryTab = (nextTab: "calories" | "gym") => {
+    if (nextTab === historyTab) return;
+    const dir: NavDirection = nextTab === "gym" ? "forward" : "backward";
+    startDirectionalViewTransition(dir, (usedVt) => {
+      setHistoryTab(nextTab);
+      setTabTransition({ dir, animateCss: !usedVt });
+    });
+  };
   const [rangeDays, setRangeDays] = useState<7 | 30>(7);
   const strengthExercises = useMemo(
     () => exercises.filter((e) => e.tracking_type === "strength"),
@@ -259,7 +277,7 @@ export default function HistoryPage() {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="w-full sm:w-auto grid grid-cols-1 sm:flex sm:flex-wrap items-center gap-2">
           <div className="rounded-full border border-[var(--border-strong)] bg-[var(--bg-muted)] p-1">
             <div
               role="tablist"
@@ -279,7 +297,7 @@ export default function HistoryPage() {
                 type="button"
                 role="tab"
                 aria-selected={historyTab === "calories"}
-                onClick={() => setHistoryTab("calories")}
+                onClick={() => switchHistoryTab("calories")}
                 className={`relative z-10 min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-full px-3.5 py-1 text-xs font-bold whitespace-nowrap transition-colors duration-200 ${
                   historyTab === "calories"
                     ? "text-white"
@@ -293,7 +311,7 @@ export default function HistoryPage() {
                 type="button"
                 role="tab"
                 aria-selected={historyTab === "gym"}
-                onClick={() => setHistoryTab("gym")}
+                onClick={() => switchHistoryTab("gym")}
                 className={`relative z-10 min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-full px-3.5 py-1 text-xs font-bold whitespace-nowrap transition-colors duration-200 ${
                   historyTab === "gym"
                     ? "text-white"
@@ -350,6 +368,15 @@ export default function HistoryPage() {
         </div>
       </div>
 
+      <div
+        key={historyTab}
+        data-nav-dir={tabTransition.dir}
+        className={
+          tabTransition.animateCss
+            ? "page-directional-enter space-y-4 sm:space-y-6"
+            : "space-y-4 sm:space-y-6"
+        }
+      >
       {historyTab === "calories" ? (
         <>
           <LazyHistoryCharts
@@ -470,7 +497,7 @@ export default function HistoryPage() {
                 Select any strength exercise to inspect Max Weight and Epley 1RM trends.
               </p>
             </div>
-            <div className="w-full sm:w-72">
+            <div className="w-full sm:flex-1 sm:max-w-md">
               <Select
                 id="history-exercise-select"
                 value={selectedExerciseId}
@@ -657,6 +684,7 @@ export default function HistoryPage() {
           </section>
         </>
       )}
+      </div>
     </div>
   );
 }

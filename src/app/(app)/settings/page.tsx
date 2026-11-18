@@ -321,7 +321,7 @@ export default function SettingsPage() {
 
           <div className="grid grid-cols-3 gap-3">
             <div>
-              <Label htmlFor="settings-p">Protein Target (g)</Label>
+              <Label htmlFor="settings-p">Protein (g)</Label>
               <Input
                 id="settings-p"
                 type="number"
@@ -335,7 +335,7 @@ export default function SettingsPage() {
               )}
             </div>
             <div>
-              <Label htmlFor="settings-c">Carbs Target (g)</Label>
+              <Label htmlFor="settings-c">Carbs (g)</Label>
               <Input
                 id="settings-c"
                 type="number"
@@ -349,7 +349,7 @@ export default function SettingsPage() {
               )}
             </div>
             <div>
-              <Label htmlFor="settings-f">Fat Target (g)</Label>
+              <Label htmlFor="settings-f">Fat (g)</Label>
               <Input
                 id="settings-f"
                 type="number"
@@ -364,8 +364,8 @@ export default function SettingsPage() {
             </div>
           </div>
 
-          <div className="flex justify-end pt-2">
-            <Button type="submit" variant="primary">
+          <div className="pt-2">
+            <Button type="submit" variant="primary" className="w-full">
               <Check className="h-4 w-4" aria-hidden="true" />
               <span>Save All Preferences</span>
             </Button>
@@ -431,7 +431,7 @@ export default function SettingsPage() {
             type="button"
             variant="danger"
             onClick={signOutUser}
-            className="w-full sm:w-auto self-start"
+            className="w-full"
           >
             <LogOut className="h-4 w-4" aria-hidden="true" />
             <span>Sign Out of CalGym</span>

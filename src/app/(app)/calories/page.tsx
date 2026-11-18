@@ -272,8 +272,8 @@ export default function CaloriesPage() {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex items-center rounded-full border border-[var(--border-strong)] bg-[var(--bg-surface)] p-1 gap-1">
+        <div className="w-full sm:w-auto flex flex-wrap items-center gap-2">
+          <div className="flex-1 sm:flex-initial inline-flex items-center justify-between rounded-full border border-[var(--border-strong)] bg-[var(--bg-surface)] p-1 gap-1">
             <Button
               variant="ghost"
               size="sm"
@@ -468,9 +468,10 @@ export default function CaloriesPage() {
           id="meal-photo-input"
         />
 
-        <div className="grid grid-cols-1 sm:flex sm:flex-wrap items-center gap-2 pt-1">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
           <Button
             variant="primary"
+            className="w-full"
             onClick={() => fileInputRef.current?.click()}
             disabled={isScanning || (quota !== null && quota.remaining <= 0)}
           >
@@ -482,13 +483,18 @@ export default function CaloriesPage() {
             </span>
           </Button>
 
-          <Button variant="secondary" onClick={() => openManualModal("lunch")}>
+          <Button
+            variant="secondary"
+            className="w-full"
+            onClick={() => openManualModal("lunch")}
+          >
             <Plus className="h-4 w-4" aria-hidden="true" />
             <span>Log Manually</span>
           </Button>
 
           <Button
             variant="outline"
+            className="w-full"
             onClick={handleCopyYesterday}
             disabled={yesterdayCount === 0}
           >
@@ -634,8 +640,8 @@ export default function CaloriesPage() {
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
-            <div className="inline-flex items-center gap-2 shrink-0">
+          <div className="w-full sm:w-auto flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+            <div className="flex items-center gap-2 flex-1 sm:flex-initial">
               <Label
                 htmlFor="quick-log-slot"
                 className="mb-0 text-xs whitespace-nowrap shrink-0"
@@ -646,7 +652,7 @@ export default function CaloriesPage() {
                 id="quick-log-slot"
                 value={quickLogMealType}
                 onChange={(e) => setQuickLogMealType(e.target.value as MealType)}
-                className="w-36 shrink-0"
+                className="flex-1 sm:w-44 sm:flex-none"
               >
                 {MEAL_SLOTS.map((s) => (
                   <option key={s.key} value={s.key}>
@@ -658,7 +664,7 @@ export default function CaloriesPage() {
             <Button
               variant="secondary"
               size="sm"
-              className="whitespace-nowrap shrink-0"
+              className="w-full sm:w-auto whitespace-nowrap shrink-0"
               onClick={() => setIsSavedFoodModalOpen(true)}
             >
               <BookmarkPlus className="h-4 w-4 shrink-0" aria-hidden="true" />

@@ -223,11 +223,12 @@ export function AiReviewModal({
           ))}
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+        <div className="space-y-2.5 pt-2">
           <Button
             type="button"
             variant="secondary"
             size="sm"
+            className="w-full"
             onClick={() =>
               appendAiItem({
                 name: "Additional Item",
@@ -243,11 +244,16 @@ export function AiReviewModal({
             <span>Add Another Item</span>
           </Button>
 
-          <div className="flex items-center gap-2">
-            <Button type="button" variant="outline" onClick={onClose}>
+          <div className="grid grid-cols-2 gap-2.5 w-full">
+            <Button
+              type="button"
+              variant="outline"
+              className="w-full"
+              onClick={onClose}
+            >
               <span>Cancel</span>
             </Button>
-            <Button type="submit" variant="primary">
+            <Button type="submit" variant="primary" className="w-full">
               <span>Confirm & Save to Logbook</span>
             </Button>
           </div>
@@ -528,11 +534,16 @@ export function ManualFoodModal({
           <span>Also save this item to my Saved Foods Library</span>
         </label>
 
-        <div className="flex justify-end gap-2 pt-2">
-          <Button type="button" variant="outline" onClick={onClose}>
+        <div className="grid grid-cols-2 gap-2.5 pt-2">
+          <Button
+            type="button"
+            variant="outline"
+            className="w-full"
+            onClick={onClose}
+          >
             <span>Cancel</span>
           </Button>
-          <Button type="submit" variant="primary">
+          <Button type="submit" variant="primary" className="w-full">
             <span>Save Food Log</span>
           </Button>
         </div>
@@ -747,11 +758,16 @@ export function SavedFoodModal({
           </div>
         </div>
 
-        <div className="flex justify-end gap-2 pt-2">
-          <Button type="button" variant="outline" onClick={onClose}>
+        <div className="grid grid-cols-2 gap-2.5 pt-2">
+          <Button
+            type="button"
+            variant="outline"
+            className="w-full"
+            onClick={onClose}
+          >
             <span>Cancel</span>
           </Button>
-          <Button type="submit" variant="primary">
+          <Button type="submit" variant="primary" className="w-full">
             <span>Save to Library</span>
           </Button>
         </div>

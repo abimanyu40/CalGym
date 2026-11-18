@@ -14,8 +14,8 @@ import {
   CheckCircle2,
   AlertCircle,
   Search,
-  ChevronUp,
-  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
 } from "lucide-react";
 import {
   Button,
@@ -25,7 +25,9 @@ import {
   Label,
   ModalDialog,
   Select,
+  startDirectionalViewTransition,
   StatusTag,
+  type NavDirection,
 } from "@/components/ui/primitives";
 import { makeId, useCalGym } from "@/lib/store";
 import type { MuscleGroup, TrackingType } from "@/data/seed-exercises";
@@ -56,22 +58,24 @@ import {
 
 function RestTimerClockDisplay({
   restRunning,
-  effectiveRestSec,
 }: {
   restRunning: boolean;
-  effectiveRestSec: number;
 }) {
   const { restRemainingSec } = useActiveWorkoutClock();
+  const statusLabel = restRunning
+    ? "Running"
+    : restRemainingSec > 0
+      ? "Paused"
+      : null;
+
   return (
     <div className="text-xl font-mono font-black text-[var(--text-primary)] tabular-nums">
       {formatClock(restRemainingSec)}
-      <span className="ml-2 text-xs font-sans font-normal text-[var(--text-secondary)]">
-        {restRunning
-          ? "Running"
-          : restRemainingSec > 0
-            ? "Paused"
-            : `Target ${effectiveRestSec}s`}
-      </span>
+      {statusLabel && (
+        <span className="ml-2 text-xs font-sans font-normal text-[var(--text-secondary)]">
+          {statusLabel}
+        </span>
+      )}
     </div>
   );
 }
@@ -133,6 +137,10 @@ const MUSCLE_GROUPS: MuscleGroup[] = [
   "Cardio",
 ];
 
+const GYM_TAB_ORDER = ["logger", "logs", "templates", "catalog"] as const;
+type GymTab = (typeof GYM_TAB_ORDER)[number];
+const REST_PRESETS = [60, 90, 120, 180] as const;
+
 export default function GymPage() {
   const {
     profile,
@@ -151,9 +159,26 @@ export default function GymPage() {
   const weightUnit = profile.weight_unit;
   const distUnit = getPairedDistanceUnit(weightUnit);
 
-  const [activeTab, setActiveTab] = useState<
-    "logger" | "logs" | "templates" | "catalog"
-  >("logger");
+  const [activeTab, setActiveTab] = useState<GymTab>("logger");
+  const [tabTransition, setTabTransition] = useState<{
+    dir: NavDirection;
+    animateCss: boolean;
+  }>({
+    dir: "forward",
+    animateCss: false,
+  });
+
+  const switchGymTab = (nextTab: GymTab) => {
+    if (nextTab === activeTab) return;
+    const dir: NavDirection =
+      GYM_TAB_ORDER.indexOf(nextTab) >= GYM_TAB_ORDER.indexOf(activeTab)
+        ? "forward"
+        : "backward";
+    startDirectionalViewTransition(dir, (usedVt) => {
+      setActiveTab(nextTab);
+      setTabTransition({ dir, animateCss: !usedVt });
+    });
+  };
 
   // Active workout draft + timers live in a shared provider so they survive
   // tab switches and app restarts.
@@ -184,6 +209,7 @@ export default function GymPage() {
   } | null>(null);
 
   const [customRestDraft, setCustomRestDraft] = useState<string | null>(null);
+  const [isCustomRestFocused, setIsCustomRestFocused] = useState(false);
   const [durationMinDraft, setDurationMinDraft] = useState<string | null>(null);
 
   // Modals
@@ -376,7 +402,7 @@ export default function GymPage() {
       blocks: nextBlocks,
     });
     if (switchTab) {
-      setActiveTab("logger");
+      switchGymTab("logger");
     }
   };
 
@@ -452,7 +478,7 @@ export default function GymPage() {
       workoutNotes: sess.notes ?? "",
       blocks: nextBlocks,
     });
-    setActiveTab("logger");
+    switchGymTab("logger");
   };
 
   const loadExistingSessionForEdit = (sessionId: string) => {
@@ -931,7 +957,7 @@ export default function GymPage() {
             gymTabs.findIndex((t) => t.id === activeTab)
           );
           return (
-            <div className="rounded-2xl sm:rounded-full border border-[var(--border-strong)] bg-[var(--bg-muted)] p-1">
+            <div className="w-full sm:w-auto rounded-2xl sm:rounded-full border border-[var(--border-strong)] bg-[var(--bg-muted)] p-1">
               <div
                 role="tablist"
                 aria-label="Gym tracker sections"
@@ -956,7 +982,7 @@ export default function GymPage() {
                       type="button"
                       role="tab"
                       aria-selected={selected}
-                      onClick={() => setActiveTab(tab.id)}
+                      onClick={() => switchGymTab(tab.id)}
                       className={`relative z-10 min-h-[44px] rounded-xl sm:rounded-full px-3 py-1.5 text-xs font-bold transition-colors duration-200 ${
                         selected
                           ? "text-white"
@@ -1002,13 +1028,13 @@ export default function GymPage() {
 
       {/* Built-in Rest Timer Control Bar (Always accessible with Pause button and customizable rest time) */}
       <Card
-        className={`p-3.5 sm:p-4 transition-colors duration-200 ${
+        className={`p-3.5 sm:p-4 space-y-3 transition-colors duration-200 ${
           restRunning
             ? "border-[var(--accent-primary)] bg-[var(--bg-muted)]"
             : "border-[var(--border-strong)] bg-[var(--bg-muted)]"
         }`}
       >
-        <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <div className="h-10 w-10 rounded-full bg-[var(--accent-primary)] text-white flex items-center justify-center shrink-0">
               <Timer className="h-5 w-5" aria-hidden="true" />
@@ -1017,152 +1043,220 @@ export default function GymPage() {
               <div className="text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)]">
                 Rest Timer
               </div>
-              <RestTimerClockDisplay
-                restRunning={restRunning}
-                effectiveRestSec={effectiveRestSec}
-              />
+              <RestTimerClockDisplay restRunning={restRunning} />
             </div>
           </div>
+        </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <div
-              role="group"
-              aria-label="Rest duration presets"
-              className="flex flex-wrap items-center gap-1 rounded-2xl sm:rounded-full border border-[var(--border-default)] bg-[var(--bg-surface)] p-1"
-            >
-              {[60, 90, 120, 180].map((presetSec) => {
-                const isSelected = effectiveRestSec === presetSec;
-                return (
-                  <button
-                    key={presetSec}
-                    type="button"
-                    onClick={() => applyCustomRestSeconds(presetSec, true)}
-                    className={`ui-btn min-h-[36px] rounded-full px-3 py-1.5 text-xs font-bold ${
-                      isSelected
-                        ? "bg-[var(--accent-primary)] text-white"
-                        : "text-[var(--text-secondary)] hover:bg-[var(--bg-muted)] hover:text-[var(--text-primary)]"
-                    }`}
-                  >
-                    {presetSec}s
-                  </button>
-                );
-              })}
-              <div className="flex items-center gap-1.5 pl-1.5 border-l border-[var(--border-default)]">
-                <div className="inline-flex items-stretch rounded-full border border-[var(--border-strong)] bg-[var(--bg-muted)] overflow-hidden focus-within:ring-2 focus-within:ring-[var(--focus-ring)]">
-                  <input
-                    type="number"
-                    min={15}
-                    max={600}
-                    step={5}
-                    aria-label="Custom rest duration in seconds"
-                    value={customRestDraft ?? String(profile.default_rest_sec)}
-                    onChange={(e) => {
-                      setCustomRestDraft(e.target.value);
-                    }}
-                    onBlur={() => {
-                      if (customRestDraft !== null) {
-                        const parsed = Number(customRestDraft);
-                        if (Number.isFinite(parsed) && parsed > 0) {
-                          applyCustomRestSeconds(parsed, true);
-                        } else {
-                          setCustomRestDraft(null);
-                        }
+        <div className="space-y-2.5">
+          {(() => {
+            const presetMatchIndex = REST_PRESETS.indexOf(
+              effectiveRestSec as (typeof REST_PRESETS)[number]
+            );
+            const isPresetSelected =
+              !isCustomRestFocused && presetMatchIndex !== -1;
+            const isCustomSlotActive =
+              isCustomRestFocused || presetMatchIndex === -1;
+
+            return (
+              <>
+                <div
+                  role="group"
+                  aria-label="Rest duration presets"
+                  className="w-full rounded-full border border-[var(--border-strong)] bg-[var(--bg-surface)] p-1"
+                >
+                  <div className="relative grid grid-cols-4 items-center">
+                    <span
+                      aria-hidden="true"
+                      style={
+                        {
+                          "--tab-index": isPresetSelected ? presetMatchIndex : 0,
+                        } as React.CSSProperties
                       }
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") {
-                        e.currentTarget.blur();
-                      } else if (e.key === "ArrowUp") {
-                        e.preventDefault();
-                        stepCustomRestSeconds(5);
-                      } else if (e.key === "ArrowDown") {
-                        e.preventDefault();
-                        stepCustomRestSeconds(-5);
-                      }
-                    }}
-                    className="w-14 bg-transparent pl-2.5 pr-1 py-1 text-xs font-bold text-[var(--text-primary)] tabular-nums focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                  />
-                  <div className="flex flex-col border-l border-[var(--border-default)] bg-[var(--bg-surface)]">
-                    <button
-                      type="button"
-                      aria-label="Increase rest time by 5 seconds"
-                      onClick={() => stepCustomRestSeconds(5)}
-                      className="flex h-3.5 w-6 items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--accent-primary)] hover:text-white active:opacity-80 transition-colors"
-                    >
-                      <ChevronUp className="h-3 w-3 stroke-[2.5]" aria-hidden="true" />
-                    </button>
-                    <button
-                      type="button"
-                      aria-label="Decrease rest time by 5 seconds"
-                      onClick={() => stepCustomRestSeconds(-5)}
-                      className="flex h-3.5 w-6 items-center justify-center border-t border-[var(--border-default)] text-[var(--text-secondary)] hover:bg-[var(--accent-primary)] hover:text-white active:opacity-80 transition-colors"
-                    >
-                      <ChevronDown className="h-3 w-3 stroke-[2.5]" aria-hidden="true" />
-                    </button>
+                      className={`segmented-pill-4-inline pointer-events-none absolute inset-y-0 left-0 w-1/4 rounded-full bg-[var(--accent-primary)] ${
+                        isPresetSelected ? "opacity-100" : "opacity-0"
+                      }`}
+                    />
+                    {REST_PRESETS.map((presetSec, idx) => {
+                      const isSelected =
+                        isPresetSelected && presetMatchIndex === idx;
+                      return (
+                        <button
+                          key={presetSec}
+                          type="button"
+                          onClick={() => {
+                            setIsCustomRestFocused(false);
+                            applyCustomRestSeconds(presetSec, true);
+                          }}
+                          className={`relative z-10 min-h-[38px] rounded-full px-2 py-1 text-xs font-bold tabular-nums transition-colors duration-200 ${
+                            isSelected
+                              ? "text-white"
+                              : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                          }`}
+                        >
+                          {presetSec}s
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
-                <span className="pr-1.5 text-xs font-semibold text-[var(--text-secondary)]">
-                  sec
-                </span>
-              </div>
-            </div>
 
-            {restHasRemaining ? (
-              <>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={toggleRest}
+                <div
+                  className={`w-full inline-flex items-center justify-between rounded-full border bg-[var(--bg-surface)] p-1 gap-1 transition-colors duration-200 ${
+                    isCustomSlotActive
+                      ? "border-[var(--accent-primary)]"
+                      : "border-[var(--border-strong)]"
+                  }`}
                 >
-                  {restRunning ? (
-                    <>
-                      <Pause className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Pause</span>
-                    </>
-                  ) : (
-                    <>
-                      <Play className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Resume</span>
-                    </>
-                  )}
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => adjustRest(-15)}
-                >
-                  <span>-15s</span>
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => adjustRest(15)}
-                >
-                  <span>+15s</span>
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={resetRest}
-                >
-                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Reset</span>
-                </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => stepCustomRestSeconds(-5)}
+                    aria-label="Decrease rest time by 5 seconds"
+                  >
+                    <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+                    <span>-5s</span>
+                  </Button>
+
+                  <label
+                    htmlFor="custom-rest-sec-input"
+                    className="min-w-[112px] px-2 text-center leading-tight cursor-text"
+                  >
+                    <div className="inline-flex items-baseline justify-center gap-1 text-xs font-bold text-[var(--text-primary)] tabular-nums">
+                      <input
+                        id="custom-rest-sec-input"
+                        type="number"
+                        inputMode="numeric"
+                        min={15}
+                        max={600}
+                        step={5}
+                        aria-label="Custom rest duration in seconds"
+                        value={customRestDraft ?? String(profile.default_rest_sec)}
+                        onFocus={(e) => {
+                          setIsCustomRestFocused(true);
+                          e.currentTarget.select();
+                        }}
+                        onChange={(e) => {
+                          setCustomRestDraft(e.target.value);
+                        }}
+                        onBlur={() => {
+                          setIsCustomRestFocused(false);
+                          if (customRestDraft !== null) {
+                            const parsed = Number(customRestDraft);
+                            if (Number.isFinite(parsed) && parsed > 0) {
+                              applyCustomRestSeconds(parsed, true);
+                            } else {
+                              setCustomRestDraft(null);
+                            }
+                          }
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.currentTarget.blur();
+                          } else if (e.key === "ArrowUp") {
+                            e.preventDefault();
+                            stepCustomRestSeconds(5);
+                          } else if (e.key === "ArrowDown") {
+                            e.preventDefault();
+                            stepCustomRestSeconds(-5);
+                          }
+                        }}
+                        className="w-10 bg-transparent text-right text-xs font-bold text-[var(--text-primary)] tabular-nums focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                      />
+                      <span>sec</span>
+                    </div>
+                    <div
+                      className={`text-[11px] font-mono ${
+                        isCustomSlotActive
+                          ? "text-[var(--accent-text)] font-semibold"
+                          : "text-[var(--text-secondary)]"
+                      }`}
+                    >
+                      Custom Rest
+                    </div>
+                  </label>
+
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => stepCustomRestSeconds(5)}
+                    aria-label="Increase rest time by 5 seconds"
+                  >
+                    <span>+5s</span>
+                    <ChevronRight className="h-4 w-4" aria-hidden="true" />
+                  </Button>
+                </div>
               </>
-            ) : (
+            );
+          })()}
+
+          {restHasRemaining ? (
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 w-full">
               <Button
                 variant="secondary"
                 size="sm"
-                onClick={() => startRestCountdown(effectiveRestSec)}
+                className="w-full"
+                onClick={toggleRest}
               >
-                <Play className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Start {effectiveRestSec}s Rest</span>
+                {restRunning ? (
+                  <>
+                    <Pause className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Pause</span>
+                  </>
+                ) : (
+                  <>
+                    <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Resume</span>
+                  </>
+                )}
               </Button>
-            )}
-          </div>
+              <Button
+                variant="outline"
+                size="sm"
+                className="w-full"
+                onClick={() => adjustRest(-15)}
+              >
+                <span>-15s</span>
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                className="w-full"
+                onClick={() => adjustRest(15)}
+              >
+                <span>+15s</span>
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="w-full"
+                onClick={resetRest}
+              >
+                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Reset</span>
+              </Button>
+            </div>
+          ) : (
+            <Button
+              variant="secondary"
+              size="sm"
+              className="w-full"
+              onClick={() => startRestCountdown(effectiveRestSec)}
+            >
+              <Play className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Start {effectiveRestSec}s Rest</span>
+            </Button>
+          )}
         </div>
       </Card>
 
+      <div
+        key={activeTab}
+        data-nav-dir={tabTransition.dir}
+        className={tabTransition.animateCss ? "page-directional-enter" : undefined}
+      >
       {/* TAB 1: LIVE WORKOUT LOGGER */}
       {activeTab === "logger" && (
         <div className="space-y-4 sm:space-y-5">
@@ -1319,11 +1413,16 @@ export default function GymPage() {
                     : "Start an empty workout, add an exercise below, or launch a routine from the Templates tab."}
                 </p>
               </div>
-              <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+              <div
+                className={`grid gap-2.5 pt-1 max-w-md mx-auto w-full ${
+                  workoutActive ? "grid-cols-1" : "grid-cols-1 sm:grid-cols-2"
+                }`}
+              >
                 {!workoutActive && (
                   <Button
                     variant="secondary"
                     size="sm"
+                    className="w-full"
                     onClick={() =>
                       startWorkout({
                         workoutName: workoutName.trim() || "Workout Session",
@@ -1337,6 +1436,7 @@ export default function GymPage() {
                 <Button
                   variant="primary"
                   size="sm"
+                  className="w-full"
                   onClick={() => setIsAddExerciseModalOpen(true)}
                 >
                   <Plus className="h-4 w-4" aria-hidden="true" />
@@ -1588,9 +1688,10 @@ export default function GymPage() {
             </div>
           )}
 
-          <div className="grid grid-cols-1 sm:flex sm:items-center sm:justify-between gap-3 pt-2">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
             <Button
               variant="secondary"
+              className="w-full"
               onClick={() => setIsAddExerciseModalOpen(true)}
             >
               <Plus className="h-4 w-4" aria-hidden="true" />
@@ -1600,6 +1701,7 @@ export default function GymPage() {
             <Button
               variant="primary"
               size="lg"
+              className="w-full"
               onClick={requestSaveConfirmation}
               disabled={blocks.length === 0 || isSavingSession}
             >
@@ -1905,9 +2007,10 @@ export default function GymPage() {
                   <Button
                     variant="secondary"
                     size="sm"
+                    className="flex-1"
                     onClick={() => {
                       addExerciseToWorkout(ex.id);
-                      setActiveTab("logger");
+                      switchGymTab("logger");
                     }}
                   >
                     <Plus className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1936,6 +2039,7 @@ export default function GymPage() {
           </div>
         </div>
       )}
+      </div>
 
       {/* Modal A: Add Exercise to Active Workout */}
       <ModalDialog
@@ -2054,15 +2158,16 @@ export default function GymPage() {
             </div>
           </div>
 
-          <div className="flex justify-end gap-2 pt-2">
+          <div className="grid grid-cols-2 gap-2.5 pt-2">
             <Button
               type="button"
               variant="outline"
+              className="w-full"
               onClick={() => setIsCustomExerciseModalOpen(false)}
             >
               <span>Cancel</span>
             </Button>
-            <Button type="submit" variant="primary">
+            <Button type="submit" variant="primary" className="w-full">
               <span>Save Custom Exercise</span>
             </Button>
           </div>
@@ -2186,11 +2291,12 @@ export default function GymPage() {
             ))}
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+          <div className="space-y-2.5 pt-2">
             <Button
               type="button"
               variant="secondary"
               size="sm"
+              className="w-full"
               onClick={() =>
                 setNewTplItems((prev) => [
                   ...prev,
@@ -2207,15 +2313,16 @@ export default function GymPage() {
               <span>Add Exercise Row</span>
             </Button>
 
-            <div className="flex gap-2">
+            <div className="grid grid-cols-2 gap-2.5 w-full">
               <Button
                 type="button"
                 variant="outline"
+                className="w-full"
                 onClick={() => setIsTemplateModalOpen(false)}
               >
                 <span>Cancel</span>
               </Button>
-              <Button type="submit" variant="primary">
+              <Button type="submit" variant="primary" className="w-full">
                 <span>Save Routine</span>
               </Button>
             </div>
@@ -2313,10 +2420,11 @@ export default function GymPage() {
             </div>
           )}
 
-          <div className="flex justify-end gap-2 pt-1">
+          <div className="grid grid-cols-2 gap-2.5 pt-1">
             <Button
               type="button"
               variant="outline"
+              className="w-full"
               disabled={isSavingSession}
               onClick={() => setIsSaveConfirmModalOpen(false)}
             >
@@ -2325,6 +2433,7 @@ export default function GymPage() {
             <Button
               type="button"
               variant="primary"
+              className="w-full"
               disabled={isSavingSession}
               onClick={() => void confirmAndSaveWorkout()}
             >
